@@ -217,5 +217,5 @@
     }
     return { pages: out, blob: out[0].blob, width: out[0].width, height: out.reduce((s, p) => s + p.height, 0) };
   }
-  root.Report = { VERSION: '1.8.1', render, wrap, planPages, THEMES };
+  root.Report = { VERSION: '1.8.2', render, wrap, planPages, THEMES };
 })(self);

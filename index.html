@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.1">
+<meta name="app-version" content="1.8.2">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -84,7 +84,7 @@
       <div class="bc-label">Total · รวม</div>
       <div class="bc-amount tap" id="ml-total" role="button" aria-label="Total, open balance history">฿0</div>
       <div class="bc-row">
-        <button class="bc-col btn" id="ml-bank-btn"><div class="mlcol"><div class="bc-sub" id="ml-bank-lbl">🏦 Bank · เงินในธนาคาร</div><div class="bc-val" id="ml-bank">฿0</div><div class="bc-tiny" id="ml-bank-upd">Tap to set</div></div></button>
+        <div class="bc-col btn" id="ml-bank-btn" role="button" tabindex="0" aria-label="Bank accounts, open"><div class="mlcol"><div class="bc-sub" id="ml-bank-lbl">🏦 Bank · เงินในธนาคาร</div><div class="bc-val" id="ml-bank-val"><span id="ml-bank">฿0</span><span class="bankpen" id="ml-bank-pen" aria-hidden="true">✎</span></div><div class="bc-tiny" id="ml-bank-upd">Tap to set</div></div></div>
         <button class="bc-col btn" id="ml-pending-col" aria-label="Pending, open pending history"><div class="mlcol"><div class="bc-sub">⏳ Pending · รอรับ</div><div class="bc-val" id="ml-pending">฿0</div><div class="bc-tiny" id="ml-pending-n">0 items</div></div></button>
       </div>
       <div class="accts" id="ml-accts" hidden></div>

@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.8.2';
 
   const state = {
     entries: [],
@@ -708,7 +708,7 @@
     const t = L.mlTotals(ml.accounts, ml.items);
     $('#ml-total').textContent = mlm(t.total);
     const ac = ml.accounts, one = ac.length === 1 ? ac[0] : null;
-    $('#ml-bank').textContent = mlm(t.bank);
+    if (!bankEditing) { $('#ml-bank').textContent = mlm(t.bank); $('#ml-bank-val').classList.toggle('inl', ac.length === 1); }
     $('#ml-bank-lbl').textContent = one ? `${ACCT_ICON[one.type]} ${acctTypeLabel(one.type)} · ${one.name}` : '🏦 Accounts · บัญชี';
     $('#ml-bank-upd').textContent = one ? (one.updated ? 'Updated ' + fmtStamp(one.updated) : 'Tap to set · แตะเพื่อใส่ยอด') : `${ac.length} accounts`;
     $('#ml-accts').hidden = !!one;
@@ -814,6 +814,43 @@
   }
   function closeAcctSheet() { hideSheetEl($('#acctsheet')); acform = null; }
   function acSetType(t) { if (acform) acform.type = t; $$('#ac-seg button').forEach(b => b.classList.toggle('on', b.dataset.type === t)); $('#ac-seg').classList.toggle('income', t === 'cash'); }
+  // One save path for an existing account's balance: the account sheet and the inline Bank amount (v1.8.2) both use it.
+  // Sets the balance, bumps 'updated' when the balance changed, logs "Manual edit" in balance history, saves; render() then recomputes Total/Pending and stamps.
+  async function saveAcctEdit(id, f) {
+    const x = state.ml.accounts.find(a => a.id === id); if (!x) return false;
+    const changed = x.balance !== f.balance || (!x.updated && f.raw !== '');
+    Object.assign(x, { name: f.name != null ? f.name : x.name, type: f.type || x.type, balance: f.balance }); if (changed) x.updated = Date.now();
+    cause('Manual edit'); await saveAccounts(); return true;
+  }
+  // ---------- v1.8.2 inline edit of the Bank amount (single account only) ----------
+  let bankEditing = false;
+  function bankInlineStart(ev) {
+    if (state.ml.accounts.length !== 1) return; // several accounts: the card shows a sum, so a tap keeps going to the accounts list
+    ev.stopPropagation(); ev.preventDefault();
+    if (bankEditing) return;
+    const x = state.ml.accounts[0]; bankEditing = true;
+    const wrap = $('#ml-bank-val'); wrap.classList.add('editing');
+    const cur = x.updated || x.balance ? (x.balance / 100).toFixed(2).replace(/\.00$/, '') : '';
+    wrap.innerHTML = `<form class="bankedit" id="ml-bank-form" novalidate><span class="be-sym">${esc(state.settings.symbol)}</span><input id="ml-bank-input" class="be-in" inputmode="decimal" enterkeyhint="done" autocomplete="off" aria-label="Bank balance" value="${esc(cur)}"><button type="submit" class="be-ok" id="ml-bank-ok" aria-label="Save">✓</button></form>`;
+    const inp = $('#ml-bank-input'), form = $('#ml-bank-form');
+    ['click', 'pointerdown', 'pointerup', 'touchstart', 'keydown'].forEach(t => form.addEventListener(t, e => { e.stopPropagation(); if (t === 'click' && e.target.id !== 'ml-bank-ok') e.preventDefault(); }));
+    inp.addEventListener('input', () => { let v = inp.value.replace(/,/g, '').replace(/[^\d.-]/g, ''); v = v.replace(/(?!^)-/g, ''); const i = v.indexOf('.'); if (i >= 0) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '').slice(0, 2); if (v !== inp.value) inp.value = v; });
+    let done = false;
+    const finish = async save => {
+      if (done) return; done = true;
+      const raw = inp.value.trim(), v = L.toCents(raw);
+      if (save && raw !== cur) {
+        if (raw === '' || !isFinite(v) || !Number.isInteger(v)) { toast('Enter a valid balance · ใส่ยอดให้ถูกต้อง'); }
+        else if (await saveAcctEdit(x.id, { balance: v, raw })) { haptic(); toast(`${x.name} · ${mlm(v)}`); }
+      }
+      bankEditing = false; wrap.classList.remove('editing');
+      wrap.innerHTML = '<span id="ml-bank"></span><span class="bankpen" id="ml-bank-pen" aria-hidden="true">✎</span>'; render();
+    };
+    form.addEventListener('submit', e => { e.preventDefault(); finish(true); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+    inp.addEventListener('blur', () => setTimeout(() => finish(true), 0)); // tapping away saves a changed value; unchanged = nothing happens
+    inp.focus(); inp.select();
+  }
   async function saveAcct() {
     if (!acform) return;
     const raw = $('#ac-amount').value.trim(); const v = raw === '' ? 0 : L.toCents(raw);
@@ -823,9 +860,8 @@
     if (!name) return err('Enter a name · ใส่ชื่อบัญชี');
     const now = Date.now(); const ed = acform.editing;
     if (ed) {
-      const x = state.ml.accounts.find(a => a.id === ed.id); if (!x) return closeAcctSheet();
-      const changed = x.balance !== v || (!x.updated && raw !== '');
-      Object.assign(x, { name, type: acform.type, balance: v }); if (changed) x.updated = now;
+      if (!(await saveAcctEdit(ed.id, { name, type: acform.type, balance: v, raw }))) return closeAcctSheet();
+      closeAcctSheet(); haptic(); toast('Account saved'); render(); return;
     } else {
       const order = state.ml.accounts.reduce((m, a) => Math.max(m, a.order || 0), -1) + 1;
       state.ml.accounts.push({ id: 'acct-' + L.uid(), name, type: acform.type, balance: v, updated: now, order, created: now });
@@ -1079,7 +1115,12 @@
   }
   function bindMoneyLeft() {
     bindPeek();
-    $('#ml-bank-btn').addEventListener('click', () => { if (state.ml.accounts.length === 1) openAcctSheet(state.ml.accounts[0]); else $('#ml-accts').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+    $('#ml-bank-btn').addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.id === 'ml-bank-btn') { ev.preventDefault(); ev.currentTarget.click(); } });
+    // One listener for the whole card; the tapped element decides: on the amount itself (single account) = inline edit, anywhere else = open as before.
+    // (A separate listener on the amount made browsers snap nearby taps, e.g. on the "Updated" line, onto the amount.)
+    const onBankAmount = ev => !!(ev.target && ev.target.closest && ev.target.closest('#ml-bank-val'));
+    $('#ml-bank-btn').addEventListener('click', ev => { if (bankEditing || ev.target.closest('#ml-bank-form')) return;
+      if (state.ml.accounts.length === 1 && onBankAmount(ev)) { bankInlineStart(ev); return; } if (state.ml.accounts.length === 1) openAcctSheet(state.ml.accounts[0]); else $('#ml-accts').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
     $('#ml-add-acct').addEventListener('click', () => openAcctSheet(null));
     $('#ml-paste-sms').addEventListener('click', pasteFromSMS);
     $('#ac-paste').addEventListener('click', pasteIntoAcctSheet);

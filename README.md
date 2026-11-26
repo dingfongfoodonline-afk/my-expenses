@@ -103,3 +103,7 @@ Main Money has one special entry, marked **🔗 Money Mother**. Its amount alway
 - It counts in Pending · รอรับ like any pending entry. Every change is logged in Pending history as “Money Mother changed”.
 - The amount can't be typed; the name, note and photos can. It can't be swiped away, deleted or moved to Money Mother.
 - **Unlink** (in its sheet) turns it back into a normal entry with the current amount. A normal pending entry can be linked again with “🔗 Link to Money Mother total” (only when no linked entry exists).
+
+## Edit the Bank amount in place (v1.8.2)
+On Main Money, tap the Bank **amount** (it has a dotted underline and ✎) to type a new balance right there. Enter, ✓ or tapping away saves; Esc cancels. Saving is the same as editing the account's amount: the time updates, Balance history logs "Manual edit", Total refreshes.
+Tapping anywhere else on the Bank card still opens the account page as before. With several accounts the card shows a sum, so tapping the amount opens the accounts list instead.
