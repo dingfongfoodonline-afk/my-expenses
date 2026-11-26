@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.8.1';
 
   const state = {
     entries: [],
@@ -139,6 +139,32 @@
     DB.setKV('history', hist).catch(e => toast('Couldn’t save the history: ' + (e && e.message || e)));
     return true;
   }
+  // ---------- v1.8.1 Money Mother linked entry ----------
+  // One Main Money entry (link: 'mm') always equals the Money Mother headline "Mom owes · แม่ค้าง". It is synced on every render,
+  // so every Mom path (add/edit/delete/repaid/move/import/restore/Drive restore) is covered; the pending change is logged as "Money Mother changed".
+  let linkOff = false, linkSave = Promise.resolve();
+  const isLinked = it => !!(it && it.link === 'mm');
+  const linkedItem = () => state.ml.items.find(isLinked) || null;
+  function syncLink() {
+    if (!hist || !histBase || stampHold || !DB.isUnlocked()) return false;
+    const r = L.ensureLink(state.ml.items, state.mm.items, { off: linkOff });
+    if (!r.put.length && !r.del.length) return false;
+    let changed = false;
+    const prevLink = linkedItem();
+    for (const x of r.put) { const old = state.ml.items.find(i => i.id === x.id) || prevLink; if ((old ? old.amount : 0) !== x.amount) changed = true; }
+    if (changed) {
+      const prevC = histCause && Date.now() - histCause.at < 30000 ? histCause.label : '';
+      const conv = r.put.find(x => x.converted && !isLinked(state.ml.items.find(i => i.id === x.id)));
+      cause('Money Mother changed' + (conv ? ` · linked “${conv.name}”` : prevC && !/^Money Mother changed/.test(prevC) ? ' · ' + prevC : ''));
+    }
+    const del = new Set(r.del);
+    state.ml.items = state.ml.items.filter(i => !del.has(i.id));
+    for (const x of r.put) { const i = state.ml.items.findIndex(y => y.id === x.id); if (i >= 0) state.ml.items[i] = x; else state.ml.items.push(x); }
+    const put = r.put.slice(), dl = r.del.slice();
+    linkSave = linkSave.then(async () => { if (put.length) await DB.putMLs(put); for (const id of dl) await DB.deleteML(id); })
+      .catch(e => toast('Couldn’t save the Money Mother entry: ' + (e && e.message || e)));
+    return true;
+  }
   function lastPendingTs() { if (!hist) return null; for (let i = hist.length - 1; i >= 0; i--) if (hist[i].kind === 'pending') return hist[i].ts; return null; }
 
   // ---------- data ----------
@@ -167,6 +193,7 @@
     if (Array.isArray(hk)) hist = L.normHistory(hk);
     else { hist = L.histBackfill(state.ml.accounts, state.ml.items, Date.now()); await DB.setKV('history', hist); } // upgrade/new install: one starting row per account
     if (!histBase) histBase = L.histSnapshot(state.ml.accounts, state.ml.items);
+    linkOff = !!(await DB.getKV('mmLinkOff', false));
     const dc = await DB.getKV('drive', null); driveCfg = dc && dc.key ? dc : null;
     if (driveCfg) { // a change made just before the app was closed or locked is sent now
       const last = Math.max(0, ...['ml', 'mm'].map(k => Math.max((stamps[k] && stamps[k].bal) || 0, (stamps[k] && stamps[k].other) || 0)));
@@ -316,7 +343,7 @@
   }
 
   function render() {
-    reconcileHistory(); reconcileStamps(); renderStamps();
+    syncLink(); reconcileHistory(); reconcileStamps(); renderStamps();
     if (state.view === 'home') renderHome();
     else if (state.view === 'summary') renderSummary();
     else if (state.view === 'moneyleft') renderMoneyLeft();
@@ -552,7 +579,17 @@
   // v1.6.3: an item can hold several photos: photo/thumb = the first, morePhotos = the rest (Blob[])
   function morePhotosOf(it) { return it && Array.isArray(it.morePhotos) ? it.morePhotos.filter(b => b instanceof Blob) : []; }
   function photoCount(it) { return it && it.photo ? 1 + morePhotosOf(it).length : 0; }
+  function linkedItemHTML(it) {
+    const t = L.mmTotals(state.mm.items); const url = thumbURL(it);
+    const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
+    const sub = ['Auto · ' + t.owedCount + (t.owedCount === 1 ? ' item owed' : ' items owed'), it.note ? esc(it.note.split('\n')[0]) : null].filter(Boolean).join(' · ');
+    return `<div class="mlitem linked" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">
+      <div class="mlslide"><span class="mllinkico" aria-hidden="true">🔗</span>
+      <button class="mlbody" data-mlitem="${esc(it.id)}">${ico}<div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span></div><div class="it-sub"><span class="linkpill">🔗 Money Mother</span> ${sub}</div></div>
+      <div class="it-amt" id="ml-link-amt">${mlm(it.amount)}</div></button></div></div>`;
+  }
   function mlItemHTML(it, rec, book) {
+    if (isLinked(it) && book !== 'mm' && !rec) return linkedItemHTML(it);
     const url = thumbURL(it); const mm = book === 'mm';
     const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
     const sub = rec ? [it.receivedAt ? (mm ? 'repaid ' : 'received ') + esc(fmtStamp(it.receivedAt)) : null, it.addedToBank ? 'added to bank' : null, mm && it.date ? 'spent ' + esc(fmtDate(it.date)) : null].filter(Boolean).join(' · ')
@@ -590,6 +627,7 @@
   function fullStamp(ts) { return new Date(ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
   function cardOf(it, book, rec) {
     const when = [it.date ? fmtDate(it.date) : null, rec && it.receivedAt ? (book === 'mm' ? 'repaid ' : 'received ') + fullStamp(it.receivedAt) : 'added ' + fullStamp(it.created || it.updated || Date.now())].filter(Boolean).join(' · ');
+    if (book !== 'mm' && isLinked(it)) return { name: '🔗 ' + it.name, amount: mlm(it.amount), when: 'Auto · = Money Mother owed (แม่ค้าง)', tag: '', note: it.note || '', photo: it.photo || null, muted: false, badge: 'Linked · Money Mother', badgeBg: '#EEF2FF', badgeColor: '#4338CA' };
     const badge = book === 'mm' ? (rec ? { badge: 'Repaid · คืนแล้ว' } : { badge: 'Owed · ค้าง', badgeBg: '#FFF7ED', badgeColor: '#C2410C' }) : (rec ? { badge: 'Received' } : {});
     return Object.assign({ name: it.name, amount: mlm(it.amount), when, tag: it.tag || '', note: it.note || '', photo: it.photo || null, muted: !!rec }, badge);
   }
@@ -802,6 +840,7 @@
     openRow = null; if (acform) closeAcctSheet(); haptic(); toast('Account deleted'); render();
   }
   async function markReceived(it) {
+    if (isLinked(it)) { await linkCantMsg('marked received'); return; }
     const a = await dialog({ title: 'Mark as received? · ได้รับแล้ว', msg: `${it.name} · ${mlm(it.amount)}\n\nAdd it to ${primaryAccount().name} so the total stays the same?`,
       buttons: [{ label: `Received + add ${mlm(it.amount)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' }, { label: 'Cancel', value: null }] });
     if (!a) return;
@@ -870,7 +909,12 @@
     $('#ml-note').value = item ? item.note || '' : '';
     $('#ml-date').value = item ? item.date || '' : '';
     $('#ml-err').hidden = true; $('#ml-delete').hidden = !item; $('#ml-delete-top').hidden = !item;
-    $('#ml-move').hidden = !item; $('#ml-move').textContent = mm ? '↔ Move to Main Money · ย้ายไปเงินหลัก' : '↔ Move to Money Mother · ย้ายไปเงินแม่';
+    const lk = !mm && isLinked(item); mlform.linked = lk; $('#mlsheet').classList.toggle('linksheet', lk);
+    $('#ml-link-box').hidden = !lk; $('#ml-amount').readOnly = lk; $('#ml-seg').hidden = lk;
+    if (lk) { $('#ml-delete').hidden = true; $('#ml-delete-top').hidden = true; $('#ml-sheet-title').textContent = '🔗 Linked entry';
+      const t = L.mmTotals(state.mm.items); $('#ml-link-sum').textContent = `= Mom owes · แม่ค้าง ${mlm(t.owed)} (${t.owedCount} ${t.owedCount === 1 ? 'item' : 'items'})`; }
+    $('#ml-relink').hidden = !(item && !mm && !lk && !linkedItem() && item.status !== 'received');
+    $('#ml-move').hidden = !item || lk; $('#ml-move').textContent = mm ? '↔ Move to Main Money · ย้ายไปเงินหลัก' : '↔ Move to Money Mother · ย้ายไปเงินแม่';
     $('#ml-meta').textContent = item ? 'Added ' + fmtStamp(item.created || Date.now()) + (item.receivedAt ? (mm ? ' · Repaid ' : ' · Received ') + fmtStamp(item.receivedAt) : '') : '';
     if (mm && !item) $('#ml-date').value = L.dayKey ? L.dayKey(Date.now()) : '';
     $('.ml-sym').textContent = state.settings.symbol;
@@ -911,12 +955,13 @@
   async function saveMLForm() {
     if (!mlform) return;
     const err = $('#ml-err'); const show = m => { err.textContent = m; err.hidden = false; haptic(); };
-    const amount = L.toCents($('#ml-amount').value);
-    if (!isFinite(amount) || amount <= 0) { show('Enter an amount greater than 0'); $('#ml-amount').focus(); return; }
+    const amount = mlform.linked ? L.linkAmount(state.mm.items) : L.toCents($('#ml-amount').value);
+    if (!mlform.linked && (!isFinite(amount) || amount <= 0)) { show('Enter an amount greater than 0'); $('#ml-amount').focus(); return; }
     const name = $('#ml-name').value.trim();
     if (!name) { show('Enter a name · ใส่ชื่อรายการ'); $('#ml-name').focus(); return; }
     const now = Date.now(); const prev = mlform.editing; const book = mlform.book || 'ml', list = bookItems(book);
     const base = prev || { id: (book === 'mm' ? 'm-' : 'i-') + L.uid(), created: now, order: list.length ? Math.max(...list.map(i => i.order || 0)) + 1 : 0 };
+    if (mlform.linked) mlform.status = 'pending';
     const it = Object.assign({}, base, { name, amount, groupId: null, date: $('#ml-date').value || '', tag: $('#ml-tag').value.trim(), note: $('#ml-note').value.trim(), status: mlform.status,
       photo: mlform.photo || null, thumb: mlform.thumb || null, morePhotos: mlform.photo ? mlform.more.slice() : [], updated: now });
     if (it.photo && !it.thumb) { try { it.thumb = (await processPhoto(it.photo, 1600, 192)).thumb; } catch (_) {} }
@@ -941,8 +986,12 @@
     } catch (e) { console.error(e); show('Could not save: ' + (e && e.message || e)); }
     finally { btn.disabled = false; }
   }
+  async function linkCantMsg(what) {
+    await dialog({ title: 'Linked to Money Mother · เชื่อมกับเงินแม่', msg: `This entry follows the Money Mother total automatically, so it can’t be ${what}.\nTo ${what === 'moved' ? 'move' : 'delete'} it, open it and tap “Unlink” first.` });
+  }
   async function deleteMLItem() {
     if (!mlform || !mlform.editing) return; const it = mlform.editing;
+    if (isLinked(it) && (mlform.book || 'ml') === 'ml') { await linkCantMsg('deleted'); return; }
     if (!(await confirmDlg('Delete this item?', `${it.name} · ${mlm(it.amount)}\nThis can't be undone.`, 'Delete', true))) return;
     cause(`Deleted: ${it.name}`); await deleteBookItem(mlform.book || 'ml', it.id);
     closeMLSheet(); toast('Deleted'); render();
@@ -972,6 +1021,7 @@
   function closeOpenRow() { if (openRow) { setSlide(openRow, 0, true); openRow = null; } }
   async function deleteMLById(id) {
     const it = findItem(id); if (!it) return;
+    if (isLinked(it) && bookOf(id) === 'ml') { closeOpenRow(); await linkCantMsg('deleted'); return; }
     if (!(await confirmDlg('Delete this item? · ลบรายการ', `${it.name} · ${mlm(it.amount)}\nThis can't be undone.`, 'Delete', true))) { closeOpenRow(); return; }
     cause(`Deleted: ${it.name}`); await deleteBookItem(bookOf(id), it.id);
     openRow = null; haptic(); toast('Deleted · ลบแล้ว'); render();
@@ -1000,7 +1050,7 @@
       if (!g || g.mode === 'peek') return;
       const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
       if (!g.mode) {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { g.mode = 'swipe'; cancel(); }
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { cancel(); if (g.row.classList.contains('linked')) { g.mode = 'scroll'; if (dx < 0) { suppress(); toast('🔗 Linked to Money Mother · can’t be deleted (Unlink first)'); } return; } g.mode = 'swipe'; }
         else if (Math.abs(dy) > 10) { g.mode = 'scroll'; cancel(); return; }
         else return;
       }
@@ -1108,6 +1158,10 @@
     $('#ml-photo-view').addEventListener('click', () => { if (mlform && mlform.photo) openViewer(mlform.photo); });
     $('#ml-photo-img').addEventListener('click', () => { if (mlform && mlform.photo) openViewer(mlform.photo); });
     $('#ml-delete').addEventListener('click', deleteMLItem);
+    $('#ml-unlink').addEventListener('click', () => unlinkItem().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
+    $('#ml-relink').addEventListener('click', () => relinkItem().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
+    $('#ml-link-open').addEventListener('click', () => { closeMLSheet(); setView('mother'); });
+    $('#ml-link-cant').addEventListener('click', () => linkCantMsg('moved'));
     $('#ml-move').addEventListener('click', () => moveItem().catch(e => dialog({ title: 'Move failed', msg: String(e && e.message || e) })));
     $('#hist-close').addEventListener('click', closeHistory);
     $('#hist-filter').addEventListener('change', ev => { histKey = ev.target.value; renderHistory(); });
@@ -1229,7 +1283,8 @@
       const it = { id: String(r.id || ''), groupId: r.groupId == null ? null : String(r.groupId), name: String(r.name || '').trim(), amount: Number(r.amount), date: /^\d{4}-\d\d-\d\d$/.test(r.date || '') ? r.date : '', tag: String(r.tag || ''), note: String(r.note || ''),
         status: r.status === 'received' ? 'received' : 'pending', receivedAt: Number(r.receivedAt) || null, addedToBank: !!r.addedToBank,
         order: Number(r.order) || 0, created: Number(r.created) || Date.now(), updated: Number(r.updated) || Number(r.created) || Date.now(), photo: null, thumb: null, morePhotos: [] };
-      if (!it.id || !it.name || !Number.isInteger(it.amount) || it.amount <= 0) { bad++; continue; }
+      if (r.link === 'mm') it.link = 'mm'; // v1.8.1 linked entry (amount may be 0; recomputed after restore)
+      if (!it.id || !it.name || !Number.isInteger(it.amount) || it.amount < 0 || (it.amount === 0 && !it.link)) { bad++; continue; }
       try { if (r.photo) it.photo = dataURLToBlob(r.photo); if (r.thumb) it.thumb = dataURLToBlob(r.thumb); } catch (_) {}
       for (const u of Array.isArray(r.morePhotos) ? r.morePhotos : []) { try { it.morePhotos.push(dataURLToBlob(u)); } catch (_) {} } // v1.6.3
       if (!it.photo && it.morePhotos.length) { it.photo = it.morePhotos.shift(); it.thumb = null; }
@@ -1240,7 +1295,7 @@
   function parseMother(m) { // v1.6.0; absent in older backups -> null (nothing changes)
     if (!m || typeof m !== 'object' || !Array.isArray(m.items)) return null;
     const { items, bad } = parseItemList(m.items);
-    return { items: L.sortItems(items).map(it => Object.assign(it, { groupId: null, addedToBank: false })), bad };
+    return { items: L.sortItems(items).map(it => { delete it.link; return Object.assign(it, { groupId: null, addedToBank: false }); }).filter(it => it.amount > 0), bad };
   }
   function parseMoneyLeft(m) {
     if (!m || typeof m !== 'object') return null;
@@ -1290,6 +1345,8 @@
       await DB.setKV('mlAccounts', accts);
       const base = cur.items.length ? Math.max(...cur.items.map(i => i.order || 0)) + 1 : 0;
       const have = new Set(cur.items.map(i => i.id));
+      const mine = cur.items.find(i => i.link === 'mm');
+      if (mine) ml.items = ml.items.filter(i => i.link !== 'mm' || i.id === mine.id); // merge never creates a second linked entry
       ml.items = ml.items.map((it, k) => (have.has(it.id) ? it : Object.assign({}, it, { order: base + k })));
     }
     await DB.putMLs(ml.items); await DB.putSnaps(ml.snaps);
@@ -1869,8 +1926,31 @@
   }
 
   // ---------- v1.7.1 move an entry between Main Money and Money Mother ----------
+  async function unlinkItem() {
+    if (!mlform || !mlform.linked || !mlform.editing) return;
+    const it = linkedItem(); if (!it) return;
+    const ok = await dialog({ title: 'Unlink from Money Mother? · ยกเลิกการเชื่อม', msg: `“${it.name}” becomes a normal entry with the current amount ${mlm(it.amount)}.\nIt will no longer change when Money Mother changes. No new linked entry is created.`,
+      buttons: [{ label: 'Unlink', value: true, bold: true, danger: true }, { label: 'Cancel', value: false }] });
+    if (!ok) return;
+    const now = Date.now(), upd = Object.assign({}, it, { updated: now }); delete upd.link; delete upd.linkSynced; delete upd.converted;
+    if (upd.amount <= 0) { await dialog({ title: 'Amount is ฿0', msg: 'A normal entry needs an amount above 0. Unlink when Money Mother has something owed, or keep it linked.' }); return; }
+    linkOff = true; await DB.setKV('mmLinkOff', true);
+    cause(`Unlinked: ${it.name}`); await putBookItem('ml', upd);
+    closeMLSheet(); haptic(); toast('Unlinked · now a normal entry'); render();
+  }
+  async function relinkItem() {
+    if (!mlform || !mlform.editing || linkedItem()) return;
+    const it = findItem(mlform.editing.id); if (!it) return;
+    const t = L.mmTotals(state.mm.items);
+    const ok = await confirmDlg('Link to Money Mother? · เชื่อมกับเงินแม่', `“${it.name}” will always equal Mom owes · แม่ค้าง (now ${mlm(t.owed)}) and update by itself.`, 'Link');
+    if (!ok) return;
+    linkOff = false; await DB.setKV('mmLinkOff', false);
+    await putBookItem('ml', Object.assign({}, it, { link: 'mm', updated: Date.now() }));
+    closeMLSheet(); haptic(); toast('🔗 Linked to Money Mother'); render();
+  }
   async function moveItem() {
     if (!mlform || !mlform.editing) return;
+    if (isLinked(mlform.editing) && (mlform.book || 'ml') === 'ml') { await linkCantMsg('moved'); return; }
     const it = findItem(mlform.editing.id) || mlform.editing, from = mlform.book || bookOf(it.id), to = from === 'mm' ? 'ml' : 'mm';
     const pics = photoCount(it);
     const toName = to === 'mm' ? 'Money Mother · เงินแม่' : 'Main Money · เงินหลัก';
@@ -2063,6 +2143,6 @@
   }
 
   // exposed for automated tests only
-  window.__app = { get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
+  window.__app = { syncLink, get linkOff() { return linkOff; }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

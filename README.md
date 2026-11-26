@@ -96,3 +96,10 @@ Settings → Security → **🔑 Master password · รหัสหลัก**.
 - Turning **App lock off** needs the master password. If there isn't one yet, tapping the switch goes straight to *Create master password*, then turns the lock off.
 - **Change master password**: type the current one, or tap *Forgot it? Verify with Face ID*.
 - If neither works, the app explains the way out: export a backup (the app is open, so nothing is lost) → Erase all data → Restore → set a new master password.
+
+## Money Mother linked entry (v1.8.1)
+Main Money has one special entry, marked **🔗 Money Mother**. Its amount always equals the Money Mother headline **“Mom owes · แม่ค้าง”** (everything still owed by Mom) and updates by itself whenever Money Mother changes (add, edit, delete, repaid, move, import, restore).
+- First launch of 1.8.1 turns the existing **“เบิก 8/26”** entry into it (title, date, note and photos kept). If there is none, an entry called “Money Mother · เงินแม่” is created. There is only ever one.
+- It counts in Pending · รอรับ like any pending entry. Every change is logged in Pending history as “Money Mother changed”.
+- The amount can't be typed; the name, note and photos can. It can't be swiped away, deleted or moved to Money Mother.
+- **Unlink** (in its sheet) turns it back into a normal entry with the current amount. A normal pending entry can be linked again with “🔗 Link to Money Mother total” (only when no linked entry exists).

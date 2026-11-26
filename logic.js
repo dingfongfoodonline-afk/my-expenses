@@ -327,7 +327,41 @@
     }
     return pts;
   }
-  const api = { histSnapshot, histDiff, histBackfill, normHistory, histSeries, mlSig, mmSig, stampFallback, applyStamp, mmTotals, mmText, parseBaht, parseKBankSMS, parseBalanceText, MAIN_ACCOUNT_ID, sortAccounts, acctTotal, legacyAccount, normAccounts, sortGroups, sortItems, flattenML, mlTotals, fmtPlain, mlText, EXPENSE_CATS, INCOME_CATS, PALETTE, allCategories, findCategory, toCents, fmtMoney, dayKey, monthKey, monthLabel,
+
+  // ---------- v1.8.1 Money Mother linked entry ----------
+  // One Main Money entry (link: 'mm') whose amount always equals the Money Mother headline "Mom owes · แม่ค้าง" (= mmTotals().owed).
+  const LINK_ID = 'i-mmlink', LINK_NAME = 'Money Mother · เงินแม่';
+  function linkTitleMatch(name) { // 'เบิก 8/26', 'เบิก8/26', ' เบิก 8 / 26 ', 'เบิก 8/2026'
+    const n = String(name || '').normalize('NFC').replace(/[\s\u200b.:·\-]+/g, '').toLowerCase();
+    return n === 'เบิก8/26' || n === 'เบิก8/2026' || n === 'เบิก08/26' || n === 'เบิก08/2026';
+  }
+  function linkAmount(mmItems) { return mmTotals(mmItems).owed; }
+  // Returns { put: [items to save], del: [ids to delete], linked } and never leaves more than one linked entry.
+  // off = the user unlinked it (then nothing is created or converted, but an existing one, e.g. re-linked, is still synced).
+  function ensureLink(mlItems, mmItems, opts) {
+    opts = opts || {}; const now = opts.now || Date.now(), put = [], del = [];
+    const amt = linkAmount(mmItems);
+    let linked = (mlItems || []).filter(i => i.link === 'mm').sort((a, b) => (a.created || 0) - (b.created || 0) || String(a.id).localeCompare(String(b.id)));
+    let keep = linked[0] || null;
+    for (const x of linked.slice(1)) del.push(x.id); // duplicates (e.g. from another phone's backup) are removed, the oldest stays
+    if (!keep && !opts.off) {
+      const cand = (mlItems || []).filter(i => linkTitleMatch(i.name)).sort((a, b) => (a.status === 'received') - (b.status === 'received') || (a.created || 0) - (b.created || 0))[0];
+      if (cand) keep = Object.assign({}, cand, { link: 'mm', converted: now });
+      else {
+        const list = mlItems || [];
+        keep = { id: LINK_ID, name: LINK_NAME, amount: 0, groupId: null, date: '', tag: '', note: '', status: 'pending', receivedAt: null, addedToBank: false,
+          order: list.length ? Math.min(...list.map(i => i.order || 0)) - 1 : 0, created: now, updated: now, photo: null, thumb: null, morePhotos: [], link: 'mm' };
+      }
+      put.push(keep);
+    }
+    if (keep && (keep.amount !== amt || keep.status !== 'pending')) {
+      const upd = Object.assign({}, keep, { amount: amt, status: 'pending', receivedAt: null, addedToBank: false, linkSynced: now });
+      const i = put.indexOf(keep); if (i >= 0) put[i] = upd; else put.push(upd);
+      keep = upd;
+    }
+    return { put, del, linked: keep, amount: amt };
+  }
+  const api = { LINK_ID, LINK_NAME, linkTitleMatch, linkAmount, ensureLink, histSnapshot, histDiff, histBackfill, normHistory, histSeries, mlSig, mmSig, stampFallback, applyStamp, mmTotals, mmText, parseBaht, parseKBankSMS, parseBalanceText, MAIN_ACCOUNT_ID, sortAccounts, acctTotal, legacyAccount, normAccounts, sortGroups, sortItems, flattenML, mlTotals, fmtPlain, mlText, EXPENSE_CATS, INCOME_CATS, PALETTE, allCategories, findCategory, toCents, fmtMoney, dayKey, monthKey, monthLabel,
     addMonths, daysInMonth, dayLabel, toLocalInputs, fromLocalInputs, totals, filterEntries, sortNewest, groupByDay,
     monthSummary, monthsWithData, validateEntry, uid, slug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;

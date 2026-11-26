@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.0">
+<meta name="app-version" content="1.8.1">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -326,6 +326,12 @@
       <button type="button" data-status="received">Received · ได้รับแล้ว</button>
       <span class="seg-thumb"></span>
     </div>
+    <div class="linkbox" id="ml-link-box" hidden>
+      <div class="lb-h">🔗 Linked to Money Mother · เชื่อมกับเงินแม่</div>
+      <div class="lb-t">Auto-calculated: always equals “Mom owes · แม่ค้าง” on the Money Mother tab. The amount can’t be typed; the name, note and photos can.</div>
+      <div class="lb-sum" id="ml-link-sum"></div>
+      <div class="lb-btns"><button type="button" class="lb-btn" id="ml-link-open">Open Money Mother ›</button><button type="button" class="lb-btn" id="ml-link-cant">Delete / move?</button></div>
+    </div>
     <div class="amountwrap">
       <span class="amount-sym ml-sym">฿</span>
       <input id="ml-amount" class="amount" inputmode="decimal" placeholder="0" aria-label="Amount" enterkeyhint="done">
@@ -363,6 +369,8 @@
       <input type="file" id="ml-photo" accept="image/*" multiple hidden>
     </div>
     <button type="button" class="movebtn" id="ml-move" hidden>↔ Move</button>
+    <button type="button" class="movebtn" id="ml-relink" hidden>🔗 Link to Money Mother total</button>
+    <button type="button" class="deletebtn unlinkbtn" id="ml-unlink">Unlink from Money Mother · ยกเลิกการเชื่อม</button>
     <button type="button" class="deletebtn" id="ml-delete" hidden>Delete item · ลบรายการ</button>
     <div class="meta" id="ml-meta"></div>
   </form>
