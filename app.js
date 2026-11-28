@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.2';
+  const APP_VERSION = '1.8.3';
 
   const state = {
     entries: [],
@@ -130,7 +130,7 @@
   function cause(label) { histCause = { label: String(label).slice(0, 80), at: Date.now() }; }
   function reconcileHistory() {
     if (!hist || !histBase || stampHold || !DB.isUnlocked()) return false;
-    const next = L.histSnapshot(state.ml.accounts, state.ml.items);
+    const next = L.histSnapshot(state.ml.accounts, state.ml.items, salaryCfg);
     const c = histCause && Date.now() - histCause.at < 30000 ? histCause.label : 'Edit';
     const rows = L.histDiff(histBase, next, Date.now(), c);
     histBase = next;
@@ -167,6 +167,35 @@
   }
   function lastPendingTs() { if (!hist) return null; for (let i = hist.length - 1; i >= 0; i--) if (hist[i].kind === 'pending') return hist[i].ts; return null; }
 
+  // ---------- v1.8.3 recurring salary ----------
+  // One pinned Main Money entry (link: 'salary'). Config lives in kv 'salary'. Synced on every render, like the Money Mother link,
+  // so import/restore/month-change (app coming to the foreground) are all covered. History uses the existing histDiff path (kind 'salary' + pending).
+  let salaryCfg = null, salarySave = Promise.resolve(), clockNow = null;
+  const now = () => clockNow || Date.now();
+  const isSalary = it => !!(it && it.link === 'salary');
+  const salaryItem = () => state.ml.items.find(isSalary) || null;
+  async function saveSalaryCfg(c) { salaryCfg = c; await DB.setKV('salary', c); }
+  function syncSalary() {
+    if (!hist || !histBase || stampHold || !DB.isUnlocked()) return false;
+    const r = L.ensureSalary(state.ml.items, salaryCfg, { now: now() });
+    const prev = salaryItem();
+    const prevOn = !!(prev && prev.on), nextOn = !!(r.item && r.item.on);
+    const changed = !prev || prev.amount !== r.item.amount || prevOn !== nextOn || prev.salaryMonth !== r.item.salaryMonth || r.rolled || r.del.length;
+    if (changed) {
+      const label = r.rolled ? ('Salary · เงินเดือน ' + L.salaryShort(r.cfg.month)) : (prev && prevOn && !nextOn ? 'Salary off · ปิดเงินเดือน' : (!prev || !prevOn) && nextOn ? 'Salary on · เปิดเงินเดือน' : 'Salary · เงินเดือน');
+      if (!histCause || Date.now() - histCause.at > 1000) cause(label);
+    }
+    const del = new Set(r.del);
+    state.ml.items = state.ml.items.filter(i => !del.has(i.id));
+    for (const x of r.put) { const i = state.ml.items.findIndex(y => y.id === x.id); if (i >= 0) state.ml.items[i] = x; else state.ml.items.push(x); }
+    const cfgChanged = !salaryCfg || JSON.stringify({amount:salaryCfg.amount,on:salaryCfg.on,day:salaryCfg.day,month:salaryCfg.month}) !== JSON.stringify({amount:r.cfg.amount,on:r.cfg.on,day:r.cfg.day,month:r.cfg.month}) || r.rolled;
+    salaryCfg = r.cfg;
+    const put = r.put.slice(), dl = r.del.slice(), cfg = r.cfg;
+    salarySave = salarySave.then(async () => { if (cfgChanged) await DB.setKV('salary', cfg); if (put.length) await DB.putMLs(put); for (const id of dl) await DB.deleteML(id); })
+      .catch(e => toast('Couldn’t save the salary entry: ' + (e && e.message || e)));
+    return !!(put.length || dl.length || cfgChanged);
+  }
+
   // ---------- data ----------
   async function loadAll() {
     const [entries, start, symbol, customCats] = await Promise.all([
@@ -190,10 +219,11 @@
     state.mm = { items: (await DB.allMM()) || [] };
     const st = await DB.getStamps(); stamps = (st && typeof st === 'object') ? Object.assign({}, st) : {};
     const hk = await DB.getKV('history', null);
+    linkOff = !!(await DB.getKV('mmLinkOff', false));
+    salaryCfg = L.normSalary(await DB.getKV('salary', null), now());
     if (Array.isArray(hk)) hist = L.normHistory(hk);
     else { hist = L.histBackfill(state.ml.accounts, state.ml.items, Date.now()); await DB.setKV('history', hist); } // upgrade/new install: one starting row per account
-    if (!histBase) histBase = L.histSnapshot(state.ml.accounts, state.ml.items);
-    linkOff = !!(await DB.getKV('mmLinkOff', false));
+    if (!histBase) histBase = L.histSnapshot(state.ml.accounts, state.ml.items, salaryCfg);
     const dc = await DB.getKV('drive', null); driveCfg = dc && dc.key ? dc : null;
     if (driveCfg) { // a change made just before the app was closed or locked is sent now
       const last = Math.max(0, ...['ml', 'mm'].map(k => Math.max((stamps[k] && stamps[k].bal) || 0, (stamps[k] && stamps[k].other) || 0)));
@@ -343,7 +373,7 @@
   }
 
   function render() {
-    syncLink(); reconcileHistory(); reconcileStamps(); renderStamps();
+    syncLink(); syncSalary(); reconcileHistory(); reconcileStamps(); renderStamps();
     if (state.view === 'home') renderHome();
     else if (state.view === 'summary') renderSummary();
     else if (state.view === 'moneyleft') renderMoneyLeft();
@@ -588,7 +618,16 @@
       <button class="mlbody" data-mlitem="${esc(it.id)}">${ico}<div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span></div><div class="it-sub"><span class="linkpill">🔗 Money Mother</span> ${sub}</div></div>
       <div class="it-amt" id="ml-link-amt">${mlm(it.amount)}</div></button></div></div>`;
   }
+  function salaryItemHTML(it) {
+    const on = it.on !== false;
+    return `<div class="mlitem salary ${on ? '' : 'saloff'}" data-id="${esc(it.id)}">
+      <div class="mlslide"><span class="mllinkico" aria-hidden="true">💰</span>
+      <button class="mlbody" data-mlitem="${esc(it.id)}"><div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span></div>
+      <div class="it-sub"><span class="salpill">${on ? '💰 Salary · On' : '💰 Salary · Off'}</span> ${esc(it.date ? fmtDate(it.date) : '')}${on ? '' : ' · not in Total'}</div></div>
+      <div class="it-amt" id="ml-sal-amt">${mlm(it.amount)}</div></button></div></div>`;
+  }
   function mlItemHTML(it, rec, book) {
+    if (isSalary(it) && book !== 'mm' && !rec) return salaryItemHTML(it);
     if (isLinked(it) && book !== 'mm' && !rec) return linkedItemHTML(it);
     const url = thumbURL(it); const mm = book === 'mm';
     const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
@@ -627,6 +666,7 @@
   function fullStamp(ts) { return new Date(ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
   function cardOf(it, book, rec) {
     const when = [it.date ? fmtDate(it.date) : null, rec && it.receivedAt ? (book === 'mm' ? 'repaid ' : 'received ') + fullStamp(it.receivedAt) : 'added ' + fullStamp(it.created || it.updated || Date.now())].filter(Boolean).join(' · ');
+    if (book !== 'mm' && isSalary(it)) return { name: '💰 ' + it.name, amount: mlm(it.amount), when: (it.on !== false ? 'On · counts in Total' : 'Off · not in Total') + (it.date ? ' · ' + fmtDate(it.date) : ''), tag: '', note: it.note || '', photo: it.photo || null, muted: it.on === false, badge: it.on !== false ? 'Salary · เงินเดือน' : 'Salary off', badgeBg: it.on !== false ? '#ECFDF3' : '#F3F4F6', badgeColor: it.on !== false ? '#15803D' : '#6B7280' };
     if (book !== 'mm' && isLinked(it)) return { name: '🔗 ' + it.name, amount: mlm(it.amount), when: 'Auto · = Money Mother owed (แม่ค้าง)', tag: '', note: it.note || '', photo: it.photo || null, muted: false, badge: 'Linked · Money Mother', badgeBg: '#EEF2FF', badgeColor: '#4338CA' };
     const badge = book === 'mm' ? (rec ? { badge: 'Repaid · คืนแล้ว' } : { badge: 'Owed · ค้าง', badgeBg: '#FFF7ED', badgeColor: '#C2410C' }) : (rec ? { badge: 'Received' } : {});
     return Object.assign({ name: it.name, amount: mlm(it.amount), when, tag: it.tag || '', note: it.note || '', photo: it.photo || null, muted: !!rec }, badge);
@@ -716,7 +756,10 @@
     $('#ml-pending').textContent = mlm(t.pending);
     $('#ml-pending-n').textContent = t.pendingCount + (t.pendingCount === 1 ? ' entry' : ' entries');
     const pend = L.sortItems(ml.items.filter(i => i.status !== 'received'));
-    $('#ml-groups').innerHTML = `<div class="flabel">Entries · รายการ</div><div class="items">${pend.map(it => mlItemHTML(it, false)).join('')}<button class="mladd" data-additem="1">＋ Add entry · เพิ่มรายการ</button></div>
+    const pinned = pend.filter(i => i.link === 'salary' || i.link === 'mm').sort((a, b) => (a.link === 'salary' ? 0 : 1) - (b.link === 'salary' ? 0 : 1));
+    const rest = pend.filter(i => i.link !== 'salary' && i.link !== 'mm');
+    const shown = pinned.concat(rest);
+    $('#ml-groups').innerHTML = `<div class="flabel">Entries · รายการ</div><div class="items">${shown.map(it => mlItemHTML(it, false)).join('')}<button class="mladd" data-additem="1">＋ Add entry · เพิ่มรายการ</button></div>
       <div class="mltotal"><div><div class="mlt-l">รวม · Total</div><div class="mlt-s">${ac.length === 1 ? esc(ac[0].name) : 'บัญชี'} ${mlm(t.bank)} + รายการ ${mlm(t.pending)}</div></div><div class="mlt-v" id="ml-total-foot">${mlm(t.total)}</div></div>`;
     $('#ml-empty').hidden = !!(ml.items.length || ml.bankUpdated);
 
@@ -876,6 +919,7 @@
     openRow = null; if (acform) closeAcctSheet(); haptic(); toast('Account deleted'); render();
   }
   async function markReceived(it) {
+    if (isSalary(it)) { await salaryCantMsg('marked received'); return; }
     if (isLinked(it)) { await linkCantMsg('marked received'); return; }
     const a = await dialog({ title: 'Mark as received? · ได้รับแล้ว', msg: `${it.name} · ${mlm(it.amount)}\n\nAdd it to ${primaryAccount().name} so the total stays the same?`,
       buttons: [{ label: `Received + add ${mlm(it.amount)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' }, { label: 'Cancel', value: null }] });
@@ -945,12 +989,19 @@
     $('#ml-note').value = item ? item.note || '' : '';
     $('#ml-date').value = item ? item.date || '' : '';
     $('#ml-err').hidden = true; $('#ml-delete').hidden = !item; $('#ml-delete-top').hidden = !item;
-    const lk = !mm && isLinked(item); mlform.linked = lk; $('#mlsheet').classList.toggle('linksheet', lk);
-    $('#ml-link-box').hidden = !lk; $('#ml-amount').readOnly = lk; $('#ml-seg').hidden = lk;
+    const lk = !mm && isLinked(item); const sal = !mm && isSalary(item);
+    mlform.linked = lk; mlform.salary = sal;
+    $('#mlsheet').classList.toggle('linksheet', lk); $('#mlsheet').classList.toggle('salsheet', sal);
+    $('#ml-link-box').hidden = !lk; $('#ml-sal-box').hidden = !sal;
+    $('#ml-amount').readOnly = lk; $('#ml-seg').hidden = lk || sal;
     if (lk) { $('#ml-delete').hidden = true; $('#ml-delete-top').hidden = true; $('#ml-sheet-title').textContent = '🔗 Linked entry';
       const t = L.mmTotals(state.mm.items); $('#ml-link-sum').textContent = `= Mom owes · แม่ค้าง ${mlm(t.owed)} (${t.owedCount} ${t.owedCount === 1 ? 'item' : 'items'})`; }
-    $('#ml-relink').hidden = !(item && !mm && !lk && !linkedItem() && item.status !== 'received');
-    $('#ml-move').hidden = !item || lk; $('#ml-move').textContent = mm ? '↔ Move to Main Money · ย้ายไปเงินหลัก' : '↔ Move to Money Mother · ย้ายไปเงินแม่';
+    if (sal) {
+      $('#ml-delete').hidden = true; $('#ml-delete-top').hidden = true; $('#ml-sheet-title').textContent = '💰 Salary · เงินเดือน';
+      renderSalaryBox();
+    }
+    $('#ml-relink').hidden = !(item && !mm && !lk && !sal && !linkedItem() && item.status !== 'received');
+    $('#ml-move').hidden = !item || lk || sal; $('#ml-move').textContent = mm ? '↔ Move to Main Money · ย้ายไปเงินหลัก' : '↔ Move to Money Mother · ย้ายไปเงินแม่';
     $('#ml-meta').textContent = item ? 'Added ' + fmtStamp(item.created || Date.now()) + (item.receivedAt ? (mm ? ' · Repaid ' : ' · Received ') + fmtStamp(item.receivedAt) : '') : '';
     if (mm && !item) $('#ml-date').value = L.dayKey ? L.dayKey(Date.now()) : '';
     $('.ml-sym').textContent = state.settings.symbol;
@@ -992,17 +1043,36 @@
     if (!mlform) return;
     const err = $('#ml-err'); const show = m => { err.textContent = m; err.hidden = false; haptic(); };
     const amount = mlform.linked ? L.linkAmount(state.mm.items) : L.toCents($('#ml-amount').value);
+    if (mlform.salary) {
+      if (!isFinite(amount) || amount <= 0 || !Number.isInteger(amount)) { show('Enter a salary greater than 0 · ใส่จำนวนเงินเดือน'); $('#ml-amount').focus(); return; }
+      const btn = $('#ml-save'); btn.disabled = true;
+      try {
+        const name = $('#ml-name').value.trim() || L.salaryName(salaryCfg.month);
+        const day = parseInt($('#ml-sal-day').value, 10) || salaryCfg.day || 1;
+        const nowTs = now();
+        salaryCfg = L.normSalary(Object.assign({}, salaryCfg, { amount, day, on: salaryCfg.on !== false }), nowTs);
+        const note = $('#ml-note').value.trim();
+        cause('Salary · เงินเดือน');
+        await salarySave; // don't let an earlier create overwrite this save
+        await saveSalaryCfg(salaryCfg);
+        const it = Object.assign({}, mlform.editing, { name, note, amount: salaryCfg.amount, salaryDay: salaryCfg.day, date: L.salaryDate(salaryCfg.month, salaryCfg.day), updated: nowTs, status: 'pending' });
+        await putBookItem('ml', it);
+        closeMLSheet(); haptic(); toast('Salary saved · ' + mlm(salaryCfg.amount)); requestPersist(); render();
+      } catch (e) { console.error(e); show('Could not save: ' + (e && e.message || e)); }
+      finally { btn.disabled = false; }
+      return;
+    }
     if (!mlform.linked && (!isFinite(amount) || amount <= 0)) { show('Enter an amount greater than 0'); $('#ml-amount').focus(); return; }
     const name = $('#ml-name').value.trim();
     if (!name) { show('Enter a name · ใส่ชื่อรายการ'); $('#ml-name').focus(); return; }
-    const now = Date.now(); const prev = mlform.editing; const book = mlform.book || 'ml', list = bookItems(book);
-    const base = prev || { id: (book === 'mm' ? 'm-' : 'i-') + L.uid(), created: now, order: list.length ? Math.max(...list.map(i => i.order || 0)) + 1 : 0 };
+    const ts = Date.now(); const prev = mlform.editing; const book = mlform.book || 'ml', list = bookItems(book);
+    const base = prev || { id: (book === 'mm' ? 'm-' : 'i-') + L.uid(), created: ts, order: list.length ? Math.max(...list.map(i => i.order || 0)) + 1 : 0 };
     if (mlform.linked) mlform.status = 'pending';
     const it = Object.assign({}, base, { name, amount, groupId: null, date: $('#ml-date').value || '', tag: $('#ml-tag').value.trim(), note: $('#ml-note').value.trim(), status: mlform.status,
-      photo: mlform.photo || null, thumb: mlform.thumb || null, morePhotos: mlform.photo ? mlform.more.slice() : [], updated: now });
+      photo: mlform.photo || null, thumb: mlform.thumb || null, morePhotos: mlform.photo ? mlform.more.slice() : [], updated: ts });
     if (it.photo && !it.thumb) { try { it.thumb = (await processPhoto(it.photo, 1600, 192)).thumb; } catch (_) {} }
     const wasRec = prev && prev.status === 'received';
-    if (it.status === 'received' && !wasRec) { it.receivedAt = now; it.addedToBank = false; }
+    if (it.status === 'received' && !wasRec) { it.receivedAt = ts; it.addedToBank = false; }
     if (it.status !== 'received') { it.receivedAt = null; }
     const btn = $('#ml-save'); btn.disabled = true;
     try {
@@ -1010,10 +1080,10 @@
       if (book === 'mm') { /* Money Mother never touches bank accounts */ }
       else if (it.status === 'received' && !wasRec) {
         const add = await confirmDlg('Add to bank balance?', `${name} · ${mlm(amount)} received.\nAdd it to ${primaryAccount().name} so the total stays the same?`, 'Add to bank');
-        if (add) { cause(`Received: ${name} (added to bank)`); await mlAdjustPrimary(amount, now); it.addedToBank = true; }
+        if (add) { cause(`Received: ${name} (added to bank)`); await mlAdjustPrimary(amount, ts); it.addedToBank = true; }
       } else if (wasRec && it.status !== 'received' && prev.addedToBank) {
         const sub = await confirmDlg('Subtract from bank?', `${name} was added to the bank when received. Subtract ${mlm(prev.amount)} again?`, 'Subtract');
-        if (sub) { cause(`Back to pending: ${name} (taken from bank)`); await mlAdjustPrimary(-prev.amount, now); }
+        if (sub) { cause(`Back to pending: ${name} (taken from bank)`); await mlAdjustPrimary(-prev.amount, ts); }
         it.addedToBank = false;
       }
       if (!histCause || Date.now() - histCause.at > 1000) cause(it.status === 'received' && !wasRec ? `Received: ${name}` : wasRec && it.status !== 'received' ? `Back to pending: ${name}` : (prev ? `Edited: ${name}` : `Added: ${name}`));
@@ -1022,11 +1092,15 @@
     } catch (e) { console.error(e); show('Could not save: ' + (e && e.message || e)); }
     finally { btn.disabled = false; }
   }
+  async function salaryCantMsg(what) {
+    await dialog({ title: 'Salary · เงินเดือน', msg: `This is your monthly salary entry, so it can’t be ${what}.\nTurn it off if you don’t want it in the Total this month. The amount is kept.` });
+  }
   async function linkCantMsg(what) {
     await dialog({ title: 'Linked to Money Mother · เชื่อมกับเงินแม่', msg: `This entry follows the Money Mother total automatically, so it can’t be ${what}.\nTo ${what === 'moved' ? 'move' : 'delete'} it, open it and tap “Unlink” first.` });
   }
   async function deleteMLItem() {
     if (!mlform || !mlform.editing) return; const it = mlform.editing;
+    if (isSalary(it) && (mlform.book || 'ml') === 'ml') { await salaryCantMsg('deleted'); return; }
     if (isLinked(it) && (mlform.book || 'ml') === 'ml') { await linkCantMsg('deleted'); return; }
     if (!(await confirmDlg('Delete this item?', `${it.name} · ${mlm(it.amount)}\nThis can't be undone.`, 'Delete', true))) return;
     cause(`Deleted: ${it.name}`); await deleteBookItem(mlform.book || 'ml', it.id);
@@ -1057,6 +1131,7 @@
   function closeOpenRow() { if (openRow) { setSlide(openRow, 0, true); openRow = null; } }
   async function deleteMLById(id) {
     const it = findItem(id); if (!it) return;
+    if (isSalary(it) && bookOf(id) === 'ml') { closeOpenRow(); await salaryCantMsg('deleted'); return; }
     if (isLinked(it) && bookOf(id) === 'ml') { closeOpenRow(); await linkCantMsg('deleted'); return; }
     if (!(await confirmDlg('Delete this item? · ลบรายการ', `${it.name} · ${mlm(it.amount)}\nThis can't be undone.`, 'Delete', true))) { closeOpenRow(); return; }
     cause(`Deleted: ${it.name}`); await deleteBookItem(bookOf(id), it.id);
@@ -1086,7 +1161,7 @@
       if (!g || g.mode === 'peek') return;
       const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
       if (!g.mode) {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { cancel(); if (g.row.classList.contains('linked')) { g.mode = 'scroll'; if (dx < 0) { suppress(); toast('🔗 Linked to Money Mother · can’t be deleted (Unlink first)'); } return; } g.mode = 'swipe'; }
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { cancel(); if (g.row.classList.contains('linked') || g.row.classList.contains('salary')) { g.mode = 'scroll'; if (dx < 0) { suppress(); toast('🔗 Linked to Money Mother · can’t be deleted (Unlink first)'); } return; } g.mode = 'swipe'; }
         else if (Math.abs(dy) > 10) { g.mode = 'scroll'; cancel(); return; }
         else return;
       }
@@ -1203,6 +1278,7 @@
     $('#ml-relink').addEventListener('click', () => relinkItem().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
     $('#ml-link-open').addEventListener('click', () => { closeMLSheet(); setView('mother'); });
     $('#ml-link-cant').addEventListener('click', () => linkCantMsg('moved'));
+    $('#ml-sal-toggle').addEventListener('click', () => toggleSalary().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
     $('#ml-move').addEventListener('click', () => moveItem().catch(e => dialog({ title: 'Move failed', msg: String(e && e.message || e) })));
     $('#hist-close').addEventListener('click', closeHistory);
     $('#hist-filter').addEventListener('change', ev => { histKey = ev.target.value; renderHistory(); });
@@ -1289,7 +1365,8 @@
     return { app: 'my-expenses', format: 5, appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
       settings: { start: state.settings.start, symbol: state.settings.symbol, customCats: state.settings.customCats }, entries,
       moneyLeft: { accounts: state.ml.accounts.map(x => Object.assign({}, x)), bank: state.ml.bank, bankUpdated: state.ml.bankUpdated, groups: [], items, snapshots: state.ml.snaps.slice().sort((a, b) => a.ts - b.ts) },
-      moneyMother: { items: mmItems }, history: (hist || []).slice(), lastUpdated: stamps ? JSON.parse(JSON.stringify(stamps)) : null };
+      moneyMother: { items: mmItems }, history: (hist || []).slice(), lastUpdated: stamps ? JSON.parse(JSON.stringify(stamps)) : null,
+      salary: salaryCfg ? { amount: salaryCfg.amount, on: salaryCfg.on, day: salaryCfg.day, month: salaryCfg.month, months: (salaryCfg.months || []).slice() } : null };
   }
   async function exportBackup(mode) {
     if (!mode) mode = await dialog({ title: 'Export backup · สำรองข้อมูล', msg: 'An encrypted backup is protected by a passcode you choose (you need it to restore).',
@@ -1325,6 +1402,7 @@
         status: r.status === 'received' ? 'received' : 'pending', receivedAt: Number(r.receivedAt) || null, addedToBank: !!r.addedToBank,
         order: Number(r.order) || 0, created: Number(r.created) || Date.now(), updated: Number(r.updated) || Number(r.created) || Date.now(), photo: null, thumb: null, morePhotos: [] };
       if (r.link === 'mm') it.link = 'mm'; // v1.8.1 linked entry (amount may be 0; recomputed after restore)
+      if (r.link === 'salary') { it.link = 'salary'; it.on = r.on !== false; if (r.salaryMonth) it.salaryMonth = String(r.salaryMonth); if (r.salaryDay) it.salaryDay = parseInt(r.salaryDay, 10) || 1; } // v1.8.3
       if (!it.id || !it.name || !Number.isInteger(it.amount) || it.amount < 0 || (it.amount === 0 && !it.link)) { bad++; continue; }
       try { if (r.photo) it.photo = dataURLToBlob(r.photo); if (r.thumb) it.thumb = dataURLToBlob(r.thumb); } catch (_) {}
       for (const u of Array.isArray(r.morePhotos) ? r.morePhotos : []) { try { it.morePhotos.push(dataURLToBlob(u)); } catch (_) {} } // v1.6.3
@@ -1364,7 +1442,8 @@
     const ml = parseMoneyLeft(data.moneyLeft);
     const mm = parseMother(data.moneyMother);
     const partial = Array.isArray(data.partial) ? data.partial : null;
-    return { entries, bad, ml, mm, history: L.normHistory(data.history), mlOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyLeft'), mmOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyMother'),
+    const salary = data.salary && typeof data.salary === 'object' ? L.normSalary(data.salary, Date.now()) : null;
+    return { entries, bad, ml, mm, history: L.normHistory(data.history), salary, mlOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyLeft'), mmOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyMother'),
       settings: { start: Number.isInteger(s.start) ? s.start : 0, symbol: typeof s.symbol === 'string' && s.symbol ? s.symbol.slice(0, 4) : '฿', customCats: Array.isArray(s.customCats) ? s.customCats.filter(c => c && c.id && c.name) : [] }, exportedAt: data.exportedAt };
   }
   async function applyMoneyLeft(ml, replace) {
@@ -1388,6 +1467,8 @@
       const have = new Set(cur.items.map(i => i.id));
       const mine = cur.items.find(i => i.link === 'mm');
       if (mine) ml.items = ml.items.filter(i => i.link !== 'mm' || i.id === mine.id); // merge never creates a second linked entry
+      const mySal = cur.items.find(i => i.link === 'salary');
+      if (mySal) ml.items = ml.items.filter(i => i.link !== 'salary' || i.id === mySal.id);
       ml.items = ml.items.map((it, k) => (have.has(it.id) ? it : Object.assign({}, it, { order: base + k })));
     }
     await DB.putMLs(ml.items); await DB.putSnaps(ml.snaps);
@@ -1415,6 +1496,7 @@
       await Promise.all([DB.setKV('start', state.settings.start), DB.setKV('symbol', state.settings.symbol), DB.setKV('customCats', state.settings.customCats)]);
       if (parsed.ml) await applyMoneyLeft(parsed.ml, true); else { await DB.clearML(); await DB.setKV('mlAccounts', null); }
       if (parsed.history.length) { hist = parsed.history; await DB.setKV('history', hist); } // the backup's history; the restore itself is logged next
+      if (parsed.salary) await DB.setKV('salary', parsed.salary); else await DB.setKV('salary', null);
       await applyMother(parsed.mm, true);
       await loadAll();
     });
@@ -1460,7 +1542,11 @@
       if (mode === 'replace' && (state.ml.items.length || state.ml.bankUpdated) &&
         !(await confirmDlg('Replace Main Money?', `Your current bank balance, ${state.ml.items.length} entries and ${state.ml.snaps.length} snapshots will be erased.`, 'Replace', true))) return;
       cause(mode === 'replace' ? 'Import (replace Main Money)' : 'Import (merge)');
-      await holdStamps(async () => { await applyMoneyLeft(parsed.ml, mode === 'replace'); await loadAll(); });
+      await holdStamps(async () => {
+        await applyMoneyLeft(parsed.ml, mode === 'replace');
+        if (parsed.salary && (mode === 'replace' || !salaryCfg)) await DB.setKV('salary', parsed.salary);
+        await loadAll();
+      });
       resetThumbs(); toast('Main Money restored'); requestPersist(); render(); return;
     }
 
@@ -1483,6 +1569,7 @@
       await Promise.all([DB.setKV('start', state.settings.start), DB.setKV('symbol', state.settings.symbol), DB.setKV('customCats', state.settings.customCats)]);
       await applyMoneyLeft(parsed.ml, mode === 'replace');
       await applyMother(parsed.mm, mode === 'replace');
+      if (parsed.salary && !salaryCfg) await DB.setKV('salary', parsed.salary);
       await loadAll();
     });
     resetThumbs();
@@ -1921,7 +2008,7 @@
     histKey = key || 'total'; renderHistory(); showSheetEl($('#histsheet'));
   }
   function closeHistory() { hideSheetEl($('#histsheet')); }
-  function histTitle(k) { return k === 'pending' ? 'Pending history · ประวัติยอดรอรับ' : 'Balance history · ประวัติยอดเงิน'; }
+  function histTitle(k) { return k === 'pending' ? 'Pending history · ประวัติยอดรอรับ' : k === 'salary' ? 'Salary history · ประวัติเงินเดือน' : 'Balance history · ประวัติยอดเงิน'; }
   function histChartSVG(pts, key) {
     if (!pts.length) return '<div class="histempty">No history yet</div>';
     const W = 340, H = 150, P = { l: 6, r: 6, t: 14, b: 22 };
@@ -1941,7 +2028,7 @@
     const sel = $('#hist-filter');
     const known = new Map(); for (const r of hist) if (r.kind === 'acct') known.set(r.acct, r.name);
     for (const a of state.ml.accounts) known.set(a.id, a.name);
-    const opts = [['total', 'Total · รวม (accounts + pending)'], ['bank', 'All accounts · ทุกบัญชี'], ...[...known].map(([id, n]) => [id, '🏦 ' + n]), ['pending', '⏳ Pending · รอรับ']];
+    const opts = [['total', 'Total · รวม (accounts + pending)'], ['bank', 'All accounts · ทุกบัญชี'], ...[...known].map(([id, n]) => [id, '🏦 ' + n]), ['pending', '⏳ Pending · รอรับ'], ['salary', '💰 Salary · เงินเดือน']];
     if (!opts.some(o => o[0] === histKey)) histKey = 'total';
     sel.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}"${v === histKey ? ' selected' : ''}>${esc(l)}</option>`).join('');
     $('#hist-title').textContent = histTitle(histKey);
@@ -1951,7 +2038,7 @@
     $('#hist-pend').hidden = histKey !== 'pending';
     $('#hist-pend').textContent = 'Pending updated · อัปเดตรอรับ ' + stampText(lastPendingTs());
     $('#hist-chart').innerHTML = histChartSVG(pts, histKey);
-    const rows = hist.filter(r => histKey === 'total' ? true : histKey === 'bank' ? r.kind === 'acct' : histKey === 'pending' ? r.kind === 'pending' : r.acct === histKey).slice().reverse();
+    const rows = hist.filter(r => histKey === 'total' ? true : histKey === 'bank' ? r.kind === 'acct' : histKey === 'pending' ? r.kind === 'pending' : histKey === 'salary' ? r.kind === 'salary' : r.acct === histKey).slice().reverse();
     let html = '', day = '';
     const today = L.dayKey(Date.now()), yest = L.dayKey(Date.now() - 864e5);
     for (const r of rows.slice(0, 500)) {
@@ -1960,13 +2047,35 @@
       const ch = r.change || 0, cls = ch > 0 ? 'up' : ch < 0 ? 'down' : '';
       const tm = new Date(r.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
       const fromTo = r.old === null ? 'start ' + mlm(r.new || 0) : r.new === null ? mlm(r.old) + ' → removed' : mlm(r.old) + ' → ' + mlm(r.new);
-      html += `<div class="hrow" data-hid="${esc(r.id)}"><div class="hl"><b>${r.kind === 'pending' ? '⏳ ' : '🏦 '}${esc(r.name)}</b><small>${esc(r.cause || '')} · ${esc(tm)}</small></div>
+      html += `<div class="hrow" data-hid="${esc(r.id)}"><div class="hl"><b>${r.kind === 'pending' ? '⏳ ' : r.kind === 'salary' ? '💰 ' : '🏦 '}${esc(r.name)}</b><small>${esc(r.cause || '')} · ${esc(tm)}</small></div>
         <div class="hr"><span class="hch ${cls}">${r.old === null ? '' : (ch > 0 ? '+' : ch < 0 ? '−' : '±') + esc(mlm(Math.abs(ch)))}</span><small>${esc(fromTo)}</small></div></div>`;
     }
     $('#hist-list').innerHTML = html || '<div class="histempty">No changes yet</div>';
   }
 
   // ---------- v1.7.1 move an entry between Main Money and Money Mother ----------
+  function renderSalaryBox() {
+    const c = salaryCfg || L.normSalary(null, now()), on = c.on !== false;
+    const tgl = $('#ml-sal-toggle'); tgl.setAttribute('aria-checked', on ? 'true' : 'false');
+    $('#ml-sal-sub').textContent = on ? 'On · counted in Total' : 'Off · not in Total';
+    $('#ml-sal-month').textContent = 'เดือน ' + L.salaryShort(c.month);
+    const sel = $('#ml-sal-day');
+    if (!sel.options.length) sel.innerHTML = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+    sel.value = String(c.day || 1);
+    const rows = (c.months || []).slice().reverse();
+    $('#ml-sal-hist').innerHTML = rows.length ? rows.map(m => `<div class="shrow"><span>${esc('เงินเดือน ' + L.salaryShort(m.month))}${m.on === false ? ' · off' : ''}</span><b>${esc(mlm(m.amount))}</b></div>`).join('') : '<div class="shrow muted">No months yet</div>';
+  }
+  async function toggleSalary() {
+    if (!salaryCfg) return;
+    const on = !(salaryCfg.on !== false);
+    if (on && !(salaryCfg.amount > 0)) { await dialog({ title: 'Set a salary first', msg: 'Enter an amount greater than 0, then turn it on.' }); return; }
+    cause(on ? 'Salary on · เปิดเงินเดือน' : 'Salary off · ปิดเงินเดือน');
+    salaryCfg = L.normSalary(Object.assign({}, salaryCfg, { on }), now());
+    await saveSalaryCfg(salaryCfg);
+    const it = salaryItem(); if (it) { it.on = on; await putBookItem('ml', it); }
+    haptic(); toast(on ? 'Salary on · added to Total' : 'Salary off · removed from Total');
+    renderSalaryBox(); render();
+  }
   async function unlinkItem() {
     if (!mlform || !mlform.linked || !mlform.editing) return;
     const it = linkedItem(); if (!it) return;
@@ -1991,6 +2100,7 @@
   }
   async function moveItem() {
     if (!mlform || !mlform.editing) return;
+    if (isSalary(mlform.editing) && (mlform.book || 'ml') === 'ml') { await salaryCantMsg('moved'); return; }
     if (isLinked(mlform.editing) && (mlform.book || 'ml') === 'ml') { await linkCantMsg('moved'); return; }
     const it = findItem(mlform.editing.id) || mlform.editing, from = mlform.book || bookOf(it.id), to = from === 'mm' ? 'ml' : 'mm';
     const pics = photoCount(it);
@@ -2184,6 +2294,6 @@
   }
 
   // exposed for automated tests only
-  window.__app = { syncLink, get linkOff() { return linkOff; }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
+  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

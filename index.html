@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.2">
+<meta name="app-version" content="1.8.3">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -325,6 +325,15 @@
       <button type="button" data-status="pending" class="on">Pending · รอรับ</button>
       <button type="button" data-status="received">Received · ได้รับแล้ว</button>
       <span class="seg-thumb"></span>
+    </div>
+    <div class="salbox" id="ml-sal-box" hidden>
+      <div class="sb-h">💰 Salary · เงินเดือน <span id="ml-sal-month"></span></div>
+      <div class="sb-t">Happens every month. When this is on, the amount is included in Pending and Total. The month updates by itself — you don’t need to add it again.</div>
+      <button type="button" class="row switchrow" id="ml-sal-toggle" role="switch" aria-checked="true"><span class="row-l">Count in Total · นับรวมยอด<small id="ml-sal-sub">On · counted in Total</small></span><span class="sw" aria-hidden="true"><i></i></span></button>
+      <label class="sb-lab" for="ml-sal-day">Pay day · วันที่เงินเข้า</label>
+      <select class="fullinput" id="ml-sal-day" aria-label="Pay day"></select>
+      <div class="sb-h2">Months · รายเดือน</div>
+      <div id="ml-sal-hist" class="salhist"></div>
     </div>
     <div class="linkbox" id="ml-link-box" hidden>
       <div class="lb-h">🔗 Linked to Money Mother · เชื่อมกับเงินแม่</div>

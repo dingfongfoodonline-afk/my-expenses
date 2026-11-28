@@ -107,3 +107,11 @@ Main Money has one special entry, marked **🔗 Money Mother**. Its amount alway
 ## Edit the Bank amount in place (v1.8.2)
 On Main Money, tap the Bank **amount** (it has a dotted underline and ✎) to type a new balance right there. Enter, ✓ or tapping away saves; Esc cancels. Saving is the same as editing the account's amount: the time updates, Balance history logs "Manual edit", Total refreshes.
 Tapping anywhere else on the Bank card still opens the account page as before. With several accounts the card shows a sum, so tapping the amount opens the accounts list instead.
+
+## Recurring salary (v1.8.3)
+Main Money has one pinned **💰 Salary · เงินเดือน** entry, named like **เงินเดือน 11/26**.
+- Default amount ฿76,125, editable. This is your salary from then on, not a one-off.
+- The **Count in Total** switch: On = the amount is included in Pending and Total; Off = the entry stays (amount kept) but is left out of the totals.
+- The month updates by itself on the 1st of each month (the pay day, default the 1st, is configurable in the entry sheet and is stored as the entry date). You don’t add a new entry each month.
+- Past months are listed in the entry sheet and in Pending / Salary history (cause “Salary · เงินเดือน”).
+- It can’t be deleted, moved, or marked received. There is only ever one.

@@ -776,3 +776,27 @@ h1 { font-size: 34px; line-height: 40px; font-weight: 800; letter-spacing: -.6px
 .bankedit .be-sym { font-weight: 700; opacity: .85; }
 .bankedit .be-in { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: #fff; font: inherit; font-weight: 700; font-size: 16px; letter-spacing: -.2px; padding: 4px 0; font-variant-numeric: tabular-nums; }
 .bankedit .be-ok { flex: none; width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,.9); color: #0A7CFF; font-weight: 800; font-size: 16px; display: grid; place-items: center; }
+/* ===== v1.8.3 recurring salary entry ===== */
+.mlitem.salary { background: linear-gradient(120deg, rgba(21,128,61,.12), rgba(10,124,255,.06)); box-shadow: inset 0 0 0 1px rgba(21,128,61,.22), var(--glass-hi); }
+.mlitem.salary.saloff { background: linear-gradient(120deg, rgba(107,114,128,.12), rgba(255,255,255,.04)); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08), var(--glass-hi); }
+.mlitem.salary.saloff .it-amt, .mlitem.salary.saloff .t { opacity: .55; }
+.salpill { flex: none; font-size: 10.5px; font-weight: 700; padding: 0 7px; border-radius: 999px; color: #15803D; background: rgba(34,197,94,.18); box-shadow: inset 0 0 0 .5px rgba(21,128,61,.35); white-space: nowrap; }
+.mlitem.salary.saloff .salpill { color: #6B7280; background: rgba(107,114,128,.16); box-shadow: inset 0 0 0 .5px rgba(107,114,128,.3); }
+.mlitem.salary .it-amt { color: #15803D; }
+.mlitem.salary .it-sub { display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.salbox { margin: 4px 0 14px; padding: 14px 16px; border-radius: var(--r); background: linear-gradient(135deg, rgba(21,128,61,.12), rgba(10,124,255,.06)), var(--glass-in, #fff);
+  box-shadow: inset 0 0 0 1px rgba(21,128,61,.25), var(--glass-hi); }
+.salbox[hidden] { display: none; }
+.salbox .sb-h { font-weight: 700; color: #15803D; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+.salbox .sb-t { font-size: 13px; color: var(--text2); margin: 4px 0 12px; line-height: 1.35; }
+.salbox .sb-lab { display: block; font-size: 12px; color: var(--text2); margin: 12px 0 4px; }
+.salbox .sb-h2 { font-size: 12px; font-weight: 700; color: var(--text2); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+.salbox .switchrow { margin: 0 -4px; }
+.salhist .shrow { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: .5px solid var(--sep); font-size: 14px; }
+.salhist .shrow:first-child { border-top: 0; }
+.salhist .shrow.muted { color: var(--text2); }
+#mlsheet.salsheet #ml-amount { color: #15803D; }
+@media (prefers-color-scheme: dark) {
+  .mlitem.salary .it-amt, .salbox .sb-h, #mlsheet.salsheet #ml-amount { color: #86EFAC; }
+  .salpill { color: #BBF7D0; background: rgba(34,197,94,.2); }
+}

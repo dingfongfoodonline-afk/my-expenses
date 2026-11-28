@@ -190,9 +190,13 @@
     }
     return sortAccounts(out);
   }
+  function countsInPending(it) { return !!(it && it.status !== 'received' && !(it.link === 'salary' && it.on === false)); }
   function mlTotals(bank, items) {
     bank = acctTotal(bank); let pending = 0, received = 0, pendingCount = 0;
-    for (const it of items || []) { if (it.status === 'received') received += it.amount; else { pending += it.amount; pendingCount++; } }
+    for (const it of items || []) {
+      if (it.status === 'received') received += it.amount;
+      else if (countsInPending(it)) { pending += it.amount; pendingCount++; }
+    }
     return { bank, pending, received, pendingCount, total: bank + pending };
   }
   // Number like the user's Notes: 1,387,763 (decimals only when needed)
@@ -276,10 +280,11 @@
   // ---------- balance + pending history (v1.7.1) ----------
   // A row is logged whenever an account balance or the Main Money "Pending · รอรับ" total changes.
   // row = { id, ts, kind: 'acct'|'pending', acct (account id or 'pending'), name, old (null = new), new (null = removed), change, cause }
-  function histSnapshot(accounts, items) {
+  function histSnapshot(accounts, items, salary) {
     const acct = {};
     for (const a of accounts || []) acct[a.id] = { name: a.name, bal: a.balance || 0 };
-    return { acct, pending: mlTotals([], items).pending };
+    const sal = salary && typeof salary === 'object' ? { month: String(salary.month || ''), amount: Number(salary.amount) || 0, on: !!salary.on } : null;
+    return { acct, pending: mlTotals([], items).pending, salary: sal };
   }
   let histN = 0;
   function histId(ts) { return 'h-' + ts.toString(36) + '-' + (histN++).toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -294,6 +299,13 @@
       rows.push({ id: histId(ts), ts, kind: 'acct', acct: id, name: (b || a).name, old: o, new: n, change: (n || 0) - (o || 0), cause: a ? (b ? cause : 'Account deleted') : (cause === 'Edit' ? 'Account added' : cause) });
     }
     if (prev.pending !== next.pending) rows.push({ id: histId(ts), ts, kind: 'pending', acct: 'pending', name: 'Pending · รอรับ', old: prev.pending, new: next.pending, change: next.pending - prev.pending, cause });
+    const a = prev.salary || null, b = next.salary || null;
+    if (a || b) {
+      const am = a && a.on ? a.amount : 0, bm = b && b.on ? b.amount : 0;
+      if (!a || !b || a.month !== b.month || a.amount !== b.amount || !!a.on !== !!b.on)
+        rows.push({ id: histId(ts), ts, kind: 'salary', acct: 'salary', name: 'Salary · เงินเดือน' + (b && b.month ? ' ' + salaryShort(b.month) : ''),
+          old: a ? am : null, new: b ? bm : null, change: bm - am, cause, month: b && b.month || (a && a.month) || '' });
+    }
     return rows;
   }
   // one starting row per account (+ pending) when the history is created (upgrade from <= 1.7.0 or a new install)
@@ -309,7 +321,7 @@
     for (const r of Array.isArray(list) ? list : []) {
       if (!r || !r.id || seen.has(r.id) || !Number.isFinite(+r.ts)) continue;
       const num = v => (v === null || v === undefined ? null : (Number.isFinite(+v) ? Math.round(+v) : null));
-      out.push({ id: String(r.id), ts: +r.ts, kind: r.kind === 'pending' ? 'pending' : 'acct', acct: String(r.acct || ''), name: String(r.name || '').slice(0, 60), old: num(r.old), new: num(r.new), change: num(r.change) || 0, cause: String(r.cause || '').slice(0, 80) });
+      out.push({ id: String(r.id), ts: +r.ts, kind: r.kind === 'pending' ? 'pending' : r.kind === 'salary' ? 'salary' : 'acct', acct: String(r.acct || ''), name: String(r.name || '').slice(0, 60), old: num(r.old), new: num(r.new), change: num(r.change) || 0, cause: String(r.cause || '').slice(0, 80), month: r.month ? String(r.month) : '' });
       seen.add(r.id);
     }
     return out.sort((a, b) => a.ts - b.ts);
@@ -318,9 +330,11 @@
   function histSeries(rows, key) {
     const cur = {}; let pend = 0, havePend = false; const pts = [];
     for (const r of (rows || []).slice().sort((a, b) => a.ts - b.ts)) {
-      if (r.kind === 'pending') { pend = r.new || 0; havePend = true; } else { if (r.new === null) delete cur[r.acct]; else cur[r.acct] = r.new; }
+      if (r.kind === 'salary') { if (key !== 'salary') continue; }
+      else if (r.kind === 'pending') { pend = r.new || 0; havePend = true; } else { if (r.new === null) delete cur[r.acct]; else cur[r.acct] = r.new; }
       let v;
-      if (key === 'pending') { if (r.kind !== 'pending') continue; v = pend; }
+      if (key === 'salary') { if (r.kind !== 'salary') continue; v = r.new || 0; }
+      else if (key === 'pending') { if (r.kind !== 'pending') continue; v = pend; }
       else if (key === 'total' || key === 'bank') v = Object.values(cur).reduce((s, x) => s + x, 0) + (key === 'total' && havePend ? pend : 0);
       else { if (r.acct !== key) continue; v = r.new || 0; }
       if (pts.length && pts[pts.length - 1].ts === r.ts) pts[pts.length - 1].v = v; else pts.push({ ts: r.ts, v });
@@ -361,7 +375,71 @@
     }
     return { put, del, linked: keep, amount: amt };
   }
-  const api = { LINK_ID, LINK_NAME, linkTitleMatch, linkAmount, ensureLink, histSnapshot, histDiff, histBackfill, normHistory, histSeries, mlSig, mmSig, stampFallback, applyStamp, mmTotals, mmText, parseBaht, parseKBankSMS, parseBalanceText, MAIN_ACCOUNT_ID, sortAccounts, acctTotal, legacyAccount, normAccounts, sortGroups, sortItems, flattenML, mlTotals, fmtPlain, mlText, EXPENSE_CATS, INCOME_CATS, PALETTE, allCategories, findCategory, toCents, fmtMoney, dayKey, monthKey, monthLabel,
+  // ---------- v1.8.3 recurring salary entry ----------
+  // One pinned Main Money entry (link: 'salary'). Amount = the configured salary. When on, it counts in Pending and Total;
+  // when off, the entry stays (amount kept) but is excluded from totals. The entry's month is the current calendar month
+  // (local date) and auto-advances on the 1st. Payday (default 1) is stored as the entry date, clamped to the month's length.
+  const SALARY_ID = 'i-salary', SALARY_DEFAULT = 7612500; // ฿76,125 in cents
+  function salaryShort(month) { // '2026-11' -> '11/26'
+    const p = String(month || '').split('-'); if (p.length < 2) return '';
+    return String(parseInt(p[1], 10)) + '/' + String(p[0]).slice(-2);
+  }
+  function salaryName(month) { return 'เงินเดือน ' + salaryShort(month); }
+  function salaryLooksAuto(name) { return /^เงินเดือน\s*\d{1,2}\/\d{2,4}$/.test(String(name || '').normalize('NFC').trim()); }
+  function salaryDate(month, day) {
+    const dim = daysInMonth(month) || 28;
+    const d = Math.min(Math.max(parseInt(day, 10) || 1, 1), dim);
+    return month + '-' + pad(d);
+  }
+  function normSalary(cfg, now) {
+    now = now || Date.now();
+    cfg = cfg && typeof cfg === 'object' ? cfg : {};
+    const amount = Number.isInteger(+cfg.amount) && +cfg.amount > 0 ? Math.round(+cfg.amount) : SALARY_DEFAULT;
+    let day = parseInt(cfg.day, 10); if (!Number.isInteger(day) || day < 1) day = 1; if (day > 31) day = 31;
+    const on = cfg.on !== false && amount > 0;
+    const months = [];
+    for (const m of Array.isArray(cfg.months) ? cfg.months : []) {
+      if (!m || !/^\d{4}-\d{2}$/.test(String(m.month || ''))) continue;
+      months.push({ month: String(m.month), amount: Number.isInteger(+m.amount) ? Math.round(+m.amount) : amount, on: m.on !== false, ts: Number(m.ts) || now });
+    }
+    months.sort((a, b) => a.month.localeCompare(b.month) || a.ts - b.ts);
+    return { amount, on, day, month: /^\d{4}-\d{2}$/.test(cfg.month) ? cfg.month : monthKey(now), months };
+  }
+  function salaryLogMonth(cfg, month, now) {
+    const i = cfg.months.findIndex(m => m.month === month);
+    const row = { month, amount: cfg.amount, on: cfg.on, ts: now };
+    if (i >= 0) cfg.months[i] = row; else cfg.months.push(row);
+    cfg.months.sort((a, b) => a.month.localeCompare(b.month));
+    return cfg;
+  }
+  // Returns { put, del, item, cfg, rolled }. Never leaves more than one salary entry.
+  function ensureSalary(mlItems, cfg, opts) {
+    opts = opts || {};
+    const now = opts.now || Date.now();
+    const c = normSalary(cfg, now);
+    const cur = monthKey(now);
+    let rolled = false;
+    if (c.month !== cur) { salaryLogMonth(c, c.month, now); c.month = cur; rolled = true; }
+    salaryLogMonth(c, c.month, now);
+    const list = (mlItems || []).filter(i => i.link === 'salary').sort((a, b) => (a.created || 0) - (b.created || 0) || String(a.id).localeCompare(String(b.id)));
+    const del = list.slice(1).map(x => x.id), put = [];
+    let keep = list[0] || null;
+    const name = (keep && keep.name && !salaryLooksAuto(keep.name)) ? keep.name : salaryName(c.month);
+    const date = salaryDate(c.month, c.day);
+    const fields = { name, amount: c.amount, date, tag: keep && keep.tag || '', note: keep && keep.note || '', status: 'pending', receivedAt: null, addedToBank: false,
+      link: 'salary', on: c.on, salaryMonth: c.month, salaryDay: c.day, updated: now };
+    if (!keep) {
+      const items = mlItems || [];
+      keep = Object.assign({ id: SALARY_ID, groupId: null, order: items.length ? Math.min(...items.map(i => i.order || 0)) - 2 : -2, created: now, photo: null, thumb: null, morePhotos: [] }, fields);
+      put.push(keep);
+    } else {
+      const same = keep.name === fields.name && keep.amount === fields.amount && keep.date === fields.date && keep.on === fields.on && keep.salaryMonth === fields.salaryMonth && keep.salaryDay === fields.salaryDay && keep.status === 'pending';
+      if (!same) { keep = Object.assign({}, keep, fields); put.push(keep); }
+    }
+    return { put, del, item: keep, cfg: c, rolled };
+  }
+
+  const api = { LINK_ID, LINK_NAME, linkTitleMatch, linkAmount, ensureLink, SALARY_ID, SALARY_DEFAULT, salaryShort, salaryName, salaryLooksAuto, salaryDate, normSalary, ensureSalary, countsInPending, histSnapshot, histDiff, histBackfill, normHistory, histSeries, mlSig, mmSig, stampFallback, applyStamp, mmTotals, mmText, parseBaht, parseKBankSMS, parseBalanceText, MAIN_ACCOUNT_ID, sortAccounts, acctTotal, legacyAccount, normAccounts, sortGroups, sortItems, flattenML, mlTotals, fmtPlain, mlText, EXPENSE_CATS, INCOME_CATS, PALETTE, allCategories, findCategory, toCents, fmtMoney, dayKey, monthKey, monthLabel,
     addMonths, daysInMonth, dayLabel, toLocalInputs, fromLocalInputs, totals, filterEntries, sortNewest, groupByDay,
     monthSummary, monthsWithData, validateEntry, uid, slug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
