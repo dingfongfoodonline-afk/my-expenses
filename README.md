@@ -115,3 +115,9 @@ Main Money has one pinned **💰 Salary · เงินเดือน** entry, 
 - The month updates by itself on the 1st of each month (the pay day, default the 1st, is configurable in the entry sheet and is stored as the entry date). You don’t add a new entry each month.
 - Past months are listed in the entry sheet and in Pending / Salary history (cause “Salary · เงินเดือน”).
 - It can’t be deleted, moved, or marked received. There is only ever one.
+
+## Mom returned · แม่คืนเงิน (v1.8.5)
+On the Money Mother tab, the green **Mom returned · แม่คืนเงิน** button (shown only while Mom owes more than ฿0) opens a sheet:
+- **Return all · คืนทั้งหมด**: the full owed total and count; one tap on *Return all* marks every owed entry repaid.
+- **Partial · คืนบางส่วน**: tick the entries Mom paid back (tap a row, or *Select all* / *Clear*); a live total shows the selected amount and what is still owed after.
+Settled entries become **Repaid · คืนแล้ว** with today's date (same as marking one repaid). Nothing is deleted and bank balances are not changed. The linked Main Money entry follows the new owed total immediately, and Pending history gets one row, e.g. “Money Mother changed · Mom returned ฿1,400 (2 entries)”. The toast offers **Undo** for 7 seconds. Any repaid entry can still be moved back to owed later.

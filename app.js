@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.4';
+  const APP_VERSION = '1.8.5';
 
   const state = {
     entries: [],
@@ -27,10 +27,15 @@
   function tint(hex, a) { return hex + Math.round(a * 255).toString(16).padStart(2, '0'); }
   function haptic() { try { navigator.vibrate && navigator.vibrate(8); } catch (_) {} }
   let toastT;
-  function toast(msg) {
+  function toast(msg, action) { // v1.8.5: optional { label, run } adds a button (e.g. Undo) and keeps the toast up longer
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    if (action && action.label) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'toastbtn'; b.id = 'toast-action'; b.textContent = action.label;
+      b.onclick = ev => { ev.stopPropagation(); t.hidden = true; clearTimeout(toastT); action.run(); };
+      t.appendChild(b);
+    }
     t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
-    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2000);
+    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, action ? 7000 : 2000);
   }
   // never fail silently: surface unexpected errors as a toast
   window.addEventListener('error', ev => { if (ev && ev.message) toast('Error: ' + ev.message); });
@@ -645,6 +650,9 @@
     $('#mm-owed-n').textContent = t.owedCount + (t.owedCount === 1 ? ' item' : ' items');
     $('#mm-repaid').textContent = mlm(t.repaid);
     $('#mm-repaid-n').textContent = t.repaidCount + (t.repaidCount === 1 ? ' item' : ' items');
+    $('#mm-settle').hidden = !(t.owed > 0 && t.owedCount > 0);
+    $('#mm-settle-sub').textContent = `${t.owedCount} owed · ${mlm(t.owed)} · all or choose entries`;
+    if (!$('#settlesheet').hidden && settle) renderSettle();
     const owed = L.sortItems(items.filter(i => i.status !== 'received'));
     $('#mm-list').innerHTML = `<div class="flabel">Mom owes · แม่ค้าง</div><div class="items">${owed.map(it => mlItemHTML(it, false, 'mm')).join('')}<button class="mladd" data-additem="mm">＋ Add item · เพิ่มรายการ</button></div>
       <div class="mltotal"><div><div class="mlt-l">Outstanding · ค้างอยู่</div><div class="mlt-s">${t.owedCount} owed · repaid ${mlm(t.repaid)}</div></div><div class="mlt-v" id="mm-total-foot">${mlm(t.owed)}</div></div>`;
@@ -660,6 +668,67 @@
   async function markOwed(it) {
     if (!(await confirmDlg('Move back to owed?', `${it.name} · ${mlm(it.amount)}`, 'Move back'))) return;
     await putBookItem('mm', Object.assign({}, it, { status: 'pending', receivedAt: null, updated: Date.now() })); toast('Moved back to owed'); render();
+  }
+
+  // ---------- v1.8.5 Mom returned · แม่คืนเงิน (settle all or chosen owed entries in one go) ----------
+  // Same effect as "Mark repaid" on each entry (status 'received' + receivedAt, nothing deleted, bank untouched), but written in one
+  // batch and rendered once, so the linked Main Money entry recomputes once and Pending history gets ONE row with one cause label.
+  let settle = null; // { mode: 'all'|'partial', sel: Set(id) }
+  const owedMM = () => L.sortItems(state.mm.items.filter(i => i.status !== 'received'));
+  const entriesWord = n => n + (n === 1 ? ' entry' : ' entries');
+  function openSettle(mode) {
+    const owed = owedMM(); if (!owed.length) { toast('Nothing owed · ไม่มียอดค้าง'); return; }
+    settle = { mode: mode === 'partial' ? 'partial' : 'all', sel: new Set() };
+    renderSettle(); showSheetEl($('#settlesheet')); haptic();
+  }
+  function closeSettle() { settle = null; hideSheetEl($('#settlesheet')); }
+  function settleChosen() {
+    const owed = owedMM();
+    const chosen = settle.mode === 'all' ? owed : owed.filter(i => settle.sel.has(i.id));
+    return { owed, chosen, sum: chosen.reduce((a, i) => a + i.amount, 0), total: owed.reduce((a, i) => a + i.amount, 0) };
+  }
+  function renderSettle() {
+    if (!settle) return;
+    const { owed, chosen, sum, total } = settleChosen();
+    for (const id of [...settle.sel]) if (!owed.some(i => i.id === id)) settle.sel.delete(id);
+    const all = settle.mode === 'all';
+    $('#settle-seg').classList.toggle('income', !all);
+    $$('#settle-seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === settle.mode));
+    $('#settle-sum-l').textContent = all ? 'Mom returns everything · แม่คืนทั้งหมด' : 'Selected · ที่เลือก';
+    $('#settle-total').textContent = mlm(sum);
+    $('#settle-count').textContent = all ? `All ${entriesWord(owed.length)}` : `${chosen.length} of ${entriesWord(owed.length)}`;
+    $('#settle-left').textContent = mlm(total - sum);
+    $('#settle-tools').hidden = all;
+    const list = $('#settle-list'); list.classList.toggle('allmode', all);
+    list.innerHTML = owed.map(it => {
+      const on = all || settle.sel.has(it.id);
+      return `<button type="button" class="srow" role="checkbox" aria-checked="${on}" data-sid="${esc(it.id)}"><span class="ck">${on ? '✓' : ''}</span>
+        <span class="sr-t"><div class="sr-n">${esc(it.name)}</div><div class="sr-d">${it.date ? esc(fmtDate(it.date)) : 'no date'}${it.tag ? ' · ' + esc(it.tag) : ''}</div></span><span class="sr-a">${mlm(it.amount)}</span></button>`;
+    }).join('');
+    const ok = $('#settle-ok'); ok.disabled = !chosen.length;
+    ok.textContent = all ? 'Return all' : (chosen.length ? `Return ${chosen.length}` : 'Return');
+  }
+  async function confirmSettle() {
+    if (!settle) return;
+    const { chosen, sum } = settleChosen();
+    if (!chosen.length) { toast('Choose at least one entry · เลือกรายการ'); haptic(); return; }
+    const ts = Date.now(), batch = 'settle-' + ts.toString(36);
+    const before = chosen.map(i => Object.assign({}, i));
+    const upd = chosen.map(i => Object.assign({}, i, { status: 'received', receivedAt: ts, updated: ts, settledAt: ts, settleBatch: batch }));
+    const label = `Mom returned ${mlm(sum)} (${entriesWord(upd.length)})`;
+    try { await DB.putMMs(upd); }
+    catch (e) { await dialog({ title: 'Couldn’t save', msg: String(e && e.message || e) }); return; }
+    for (const x of upd) { const i = state.mm.items.findIndex(y => y.id === x.id); if (i >= 0) state.mm.items[i] = x; dropThumb(x.id); }
+    cause(label); closeSettle(); haptic(); render(); requestPersist();
+    toast(`Marked ${entriesWord(upd.length)} returned · ${mlm(sum)}`, { label: 'Undo', run: () => undoSettle(batch, before, sum) });
+  }
+  async function undoSettle(batch, before, sum) {
+    const back = before.filter(b => { const cur = state.mm.items.find(i => i.id === b.id); return cur && cur.settleBatch === batch && cur.status === 'received'; })
+      .map(b => Object.assign({}, b, { updated: Date.now() }));
+    if (!back.length) { toast('Nothing to undo'); return; }
+    await DB.putMMs(back);
+    for (const x of back) { const i = state.mm.items.findIndex(y => y.id === x.id); if (i >= 0) state.mm.items[i] = x; dropThumb(x.id); }
+    cause(`Undo: Mom returned ${mlm(sum)}`); haptic(); render(); toast(`Undone · ${entriesWord(back.length)} back to owed`);
   }
   // ---------- designed report export (PNG via canvas + real PDF file, on-device; v1.8.4: PDF is shared/saved, not printed) ----------
   let lastExport = null;
@@ -1261,6 +1330,13 @@
     const mmCopy = () => showTextDialog('Copy as text · คัดลอก', mmCurrentText());
     $('#mm-copy').addEventListener('click', mmCopy);
     $('#mm-export').addEventListener('click', () => exportReport('mother'));
+    $('#mm-settle').addEventListener('click', () => openSettle('all'));
+    $('#settle-cancel').addEventListener('click', closeSettle);
+    $('#settle-ok').addEventListener('click', confirmSettle);
+    $('#settle-seg').addEventListener('click', ev => { const b = ev.target.closest('[data-mode]'); if (b && settle) { settle.mode = b.dataset.mode; renderSettle(); haptic(); } });
+    $('#settle-list').addEventListener('click', ev => { const r = ev.target.closest('[data-sid]'); if (!r || !settle || settle.mode !== 'partial') return; const id = r.dataset.sid; if (settle.sel.has(id)) settle.sel.delete(id); else settle.sel.add(id); renderSettle(); });
+    $('#settle-selall').addEventListener('click', () => { if (!settle) return; owedMM().forEach(i => settle.sel.add(i.id)); renderSettle(); });
+    $('#settle-clear').addEventListener('click', () => { if (!settle) return; settle.sel.clear(); renderSettle(); });
     $('#ml-export').addEventListener('click', () => exportReport('main')); $('#mm-copy-top').addEventListener('click', mmCopy);
     $('#ml-cancel').addEventListener('click', closeMLSheet);
     $('#ml-save').addEventListener('click', saveMLForm);
@@ -1673,7 +1749,7 @@
     if (form) closeSheet(); if (mlform) closeMLSheet(); if (acform) closeAcctSheet(); closePeek(); if (!$('#viewer').hidden) closeViewer();
     $('#dlg').hidden = true;
     driveEpoch++; clearTimeout(driveTimer); if (driveCfg && driveBusy) driveDirty = true; driveCfg = null;
-    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet'));
+    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle();
     currentDEK = null; DB.setKey(null);
     stamps = null; stampPending.clear(); state.entries = []; state.ml = { bank: 0, bankUpdated: null, accounts: [], groups: [], items: [], snaps: [] }; state.mm = { items: [] };
     thumbURLs.forEach(v => revokeLater(v.url)); thumbURLs.clear();
@@ -2207,7 +2283,7 @@
     $('#catlist').addEventListener('click', ev => { const r = ev.target.closest('[data-cat]'); if (!r) return; state.filter = { month: state.sumMonth, category: r.dataset.cat, query: '' }; setView('moneyleft'); });
     // sheet
     $('#sheet-cancel').addEventListener('click', closeSheet);
-    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else closeSheet(); });
+    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else closeSheet(); });
     $('#sheet-save').addEventListener('click', saveForm);
     $('#form').addEventListener('submit', ev => { ev.preventDefault(); saveForm(); });
     $('#f-amount').addEventListener('input', ev => {
@@ -2326,6 +2402,6 @@
   }
 
   // exposed for automated tests only
-  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
+  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, openSettle, get settle() { return settle; }, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

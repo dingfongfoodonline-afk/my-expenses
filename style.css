@@ -800,3 +800,37 @@ h1 { font-size: 34px; line-height: 40px; font-weight: 800; letter-spacing: -.6px
   .mlitem.salary .it-amt, .salbox .sb-h, #mlsheet.salsheet #ml-amount { color: #86EFAC; }
   .salpill { color: #BBF7D0; background: rgba(34,197,94,.2); }
 }
+
+/* v1.8.5: Mom returned · settle button + sheet (Liquid Glass) */
+.settlebtn { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; padding: 12px 16px; min-height: 60px; border-radius: 26px; text-align: left; color: #fff;
+  background: linear-gradient(120deg, rgba(31,163,74,.95), rgba(16,185,129,.9)); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 12px 26px -14px rgba(31,163,74,.8); transition: transform .2s var(--spring, ease); }
+.settlebtn[hidden] { display: none; }
+.settlebtn:active { transform: scale(.97); }
+.settlebtn .sb-ico { font-size: 24px; line-height: 1; }
+.settlebtn .sb-txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.settlebtn b { font-size: 16px; font-weight: 700; }
+.settlebtn small { font-size: 12px; opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settlebtn .sb-chev { font-size: 26px; opacity: .8; }
+.settlesum { margin: 14px 0 10px; padding: 16px 18px; border-radius: 26px; color: #fff; background: linear-gradient(135deg, #15803D, #1FA34A 55%, #34C77B); box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 14px 30px -18px rgba(21,128,61,.9); }
+.settlesum .ss-l { font-size: 13px; font-weight: 600; opacity: .9; text-transform: uppercase; letter-spacing: .02em; }
+.settlesum .ss-v { font-size: 38px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin: 2px 0 6px; }
+.settlesum .ss-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; opacity: .95; }
+.settlesum .ss-row b { font-variant-numeric: tabular-nums; }
+.settletools { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--text2); margin: 4px 4px 8px; }
+.settletools[hidden] { display: none; }
+.linkbtn { color: var(--accent); font-weight: 600; font-size: 14px; padding: 4px 2px; }
+.settlelist .srow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; border-bottom: .5px solid var(--glass-line, rgba(0,0,0,.08)); }
+.settlelist .srow:last-child { border-bottom: 0; }
+.settlelist .srow .ck { flex: none; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--fill2, #C7C7CC); display: grid; place-items: center; color: #fff; font-size: 14px; font-weight: 800; transition: background .15s, box-shadow .15s; }
+.settlelist .srow[aria-checked="true"] .ck { background: #1FA34A; box-shadow: none; }
+.settlelist .srow .sr-t { flex: 1; min-width: 0; }
+.settlelist .srow .sr-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settlelist .srow .sr-d { font-size: 12.5px; color: var(--text2); }
+.settlelist .srow .sr-a { font-weight: 700; font-variant-numeric: tabular-nums; }
+.settlelist.allmode .srow { pointer-events: none; }
+.settlelist.allmode .srow .ck { background: #1FA34A; box-shadow: none; }
+.settlenote { font-size: 12.5px; color: var(--text2); line-height: 1.45; margin: 12px 6px 0; }
+#settle-ok:disabled { opacity: .4; }
+.toast .toastbtn { margin-left: 12px; color: #7DD3FC; font-weight: 700; font-size: 15px; pointer-events: auto; }
+#settlesheet .sheet-title { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; font-size: 16px; }
+#settle-ok, #settle-cancel { white-space: nowrap; flex: none; }

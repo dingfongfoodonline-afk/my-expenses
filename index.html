@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.4">
+<meta name="app-version" content="1.8.5">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -128,6 +128,7 @@
         <div class="bc-col"><div class="mlcol"><div class="bc-sub">✅ Repaid · คืนแล้ว</div><div class="bc-val" id="mm-repaid">฿0</div><div class="bc-tiny" id="mm-repaid-n">0 items</div></div></div>
       </div>
     </div>
+    <button class="settlebtn" id="mm-settle" hidden><span class="sb-ico">💸</span><span class="sb-txt"><b>Mom returned · แม่คืนเงิน</b><small id="mm-settle-sub">All or choose entries · ทั้งหมดหรือเลือกรายการ</small></span><span class="sb-chev">›</span></button>
     <div class="mlactions">
       <button class="actbtn" id="mm-export"><svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 13v7h14v-7"/></svg><span>Export report<small>ส่งออกรายงาน</small></span></button>
       <button class="actbtn" id="mm-copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy as text<small>คัดลอกข้อความ</small></span></button>
@@ -468,6 +469,32 @@
   <div class="dlg" role="alertdialog" aria-modal="true">
     <div class="dlg-body"><div class="dlg-title" id="dlg-title"></div><div class="dlg-msg" id="dlg-msg"></div><div id="dlg-extra"></div></div>
     <div class="dlg-btns" id="dlg-btns"></div>
+  </div>
+</div>
+
+
+<!-- v1.8.5: Mom returned · settle owed Money Mother entries (all or chosen) -->
+<div class="sheet" id="settlesheet" role="dialog" aria-modal="true" aria-labelledby="settle-title" hidden>
+  <div class="grabber"></div>
+  <div class="sheet-head">
+    <button class="textbtn" id="settle-cancel">Cancel</button>
+    <div class="sheet-title" id="settle-title">แม่คืนเงิน · Returned</div>
+    <button class="textbtn bold" id="settle-ok">Confirm</button>
+  </div>
+  <div class="sheet-body">
+    <div class="segmented" id="settle-seg">
+      <button type="button" data-mode="all" class="on">Return all · คืนทั้งหมด</button>
+      <button type="button" data-mode="partial">Partial · คืนบางส่วน</button>
+      <span class="seg-thumb"></span>
+    </div>
+    <div class="settlesum" id="settle-sum">
+      <div class="ss-l" id="settle-sum-l">Mom returns · แม่คืน</div>
+      <div class="ss-v" id="settle-total">฿0</div>
+      <div class="ss-row"><span id="settle-count">0 entries</span><span>Still owed after · ค้างต่อ <b id="settle-left">฿0</b></span></div>
+    </div>
+    <div class="settletools" id="settle-tools" hidden><span>Choose entries · เลือกรายการ</span><span><button type="button" class="linkbtn" id="settle-selall">Select all</button> · <button type="button" class="linkbtn" id="settle-clear">Clear</button></span></div>
+    <div class="items settlelist" id="settle-list"></div>
+    <p class="settlenote">Entries move to <b>Repaid · คืนแล้ว</b> with today’s date. Nothing is deleted, and your bank balance isn’t changed. Tap a repaid entry any time to move it back to owed.</p>
   </div>
 </div>
 
