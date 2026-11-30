@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.3';
+  const APP_VERSION = '1.8.4';
 
   const state = {
     entries: [],
@@ -661,7 +661,7 @@
     if (!(await confirmDlg('Move back to owed?', `${it.name} · ${mlm(it.amount)}`, 'Move back'))) return;
     await putBookItem('mm', Object.assign({}, it, { status: 'pending', receivedAt: null, updated: Date.now() })); toast('Moved back to owed'); render();
   }
-  // ---------- designed report export (PNG via canvas, on-device; Print / PDF via print stylesheet) ----------
+  // ---------- designed report export (PNG via canvas + real PDF file, on-device; v1.8.4: PDF is shared/saved, not printed) ----------
   let lastExport = null;
   function fullStamp(ts) { return new Date(ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
   function cardOf(it, book, rec) {
@@ -716,26 +716,58 @@
       if (cancelled) return;
       const day = L.dayKey(Date.now()), base = `${kind === 'mother' ? 'money-mother' : 'main-money'}-report-${day}`;
       const files = r.pages.map((p, i) => new File([p.blob], r.pages.length > 1 ? `${base}-p${i + 1}.png` : `${base}.png`, { type: 'image/png' }));
+      // v1.8.4: build a real PDF now, BEFORE the buttons appear, so "Save / Share PDF" can call navigator.share inside the tap
+      // (iOS rejects share after an await, and window.print() does nothing in a Home Screen app — that was the "nothing happens" bug)
+      let pdfFile = null, pdfError = '';
+      try {
+        if (!window.Report.toPDF) throw new Error('PDF maker missing (app mid-update)');
+        const pdfBlob = await window.Report.toPDF(r.pages, { title: label + ' report ' + day, onProgress: t => { prog.textContent = t; } });
+        pdfFile = new File([pdfBlob], `${base}.pdf`, { type: 'application/pdf' });
+      } catch (e) { console.warn('pdf failed', e); pdfError = String(e && e.message || e); }
+      if (cancelled) return;
       const urls = r.pages.map(p => URL.createObjectURL(p.blob));
-      lastExport = { kind, name: files[0].name, names: files.map(f => f.name), pages: r.pages.length, width: r.pages[0].width, height: r.height, blob: r.pages[0].blob, blobs: r.pages.map(p => p.blob) };
+      lastExport = { kind, name: files[0].name, names: files.map(f => f.name), pages: r.pages.length, width: r.pages[0].width, height: r.height, blob: r.pages[0].blob, blobs: r.pages.map(p => p.blob), pdf: pdfFile, pdfName: pdfFile ? pdfFile.name : null, pdfError, action: null };
       const box = document.createElement('div'); box.className = 'exportprev';
       box.innerHTML = urls.map((u, i) => `<img ${i ? '' : 'id="export-img"'} class="export-page" alt="Report page ${i + 1}" src="${u}">`).join('');
-      let canShareFiles = false; try { canShareFiles = !!(navigator.share && navigator.canShare && navigator.canShare({ files })); } catch (_) {}
-      const download = () => files.forEach((f, i) => { const el = document.createElement('a'); el.href = urls[i]; el.download = f.name; document.body.appendChild(el); el.click(); el.remove(); });
+      const canShare = list => { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: list })); } catch (_) { return false; } };
+      const canShareFiles = canShare(files), canSharePdf = !!pdfFile && canShare([pdfFile]);
+      const standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+      const saveFile = (f, url) => { const own = !url; const u = url || URL.createObjectURL(f); const el = document.createElement('a'); el.href = u; el.download = f.name; el.rel = 'noopener'; document.body.appendChild(el); el.click(); el.remove(); if (own) setTimeout(() => URL.revokeObjectURL(u), 60000); };
+      const download = () => { files.forEach((f, i) => saveFile(f, urls[i])); toast(files.length > 1 ? `Saved ${files.length} images` : 'Image saved · ' + files[0].name); };
+      const downloadPdf = why => { saveFile(pdfFile); lastExport.action = 'pdf-download'; toast((why ? why + ' · ' : '') + 'PDF saved · ' + pdfFile.name + (standalone ? ' (Files › Downloads)' : '')); };
       // navigator.share must run synchronously inside the tap (iOS rejects it after an await), so it is called from the button handler itself
       const shareNow = () => {
         try { navigator.share({ files, title: label + ' report' }).catch(e => { if (e && e.name !== 'AbortError') { toast('Share failed: ' + (e.message || e.name) + ' · downloading instead'); download(); } }); }
         catch (e) { toast('Share failed · downloading instead'); download(); }
         return 'share';
       };
-      const a = await dialog({ title: label + ' report', msg: `${r.pages.length > 1 ? r.pages.length + ' pages · ' : ''}Made on this device. Nothing is uploaded.`, extra: box, stack: true,
-        buttons: (canShareFiles ? [{ label: 'Share / Save Image…', value: shareNow, bold: true }] : []).concat([{ label: r.pages.length > 1 ? 'Download PNGs' : 'Download PNG', value: 'dl', bold: !canShareFiles }, { label: 'Print / PDF', value: 'print' }, { label: 'Close', value: null }]) });
-      if (a === 'dl') download();
-      else if (a === 'print') {
-        const pa = $('#printarea'); pa.innerHTML = urls.map(u => `<img class="printimg" alt="" src="${u}">`).join('');
+      const pdfNow = () => {
+        if (!canSharePdf) { downloadPdf(); return 'pdf'; }
+        lastExport.action = 'pdf-share';
+        try {
+          navigator.share({ files: [pdfFile], title: label + ' report' })
+            .then(() => toast('PDF ready · ' + pdfFile.name))
+            .catch(e => { if (e && e.name === 'AbortError') return; downloadPdf('Share didn’t open (' + (e.message || e.name) + ')'); });
+        } catch (e) { downloadPdf('Share didn’t open'); }
+        return 'pdf';
+      };
+      // printing only where it actually works: a normal browser tab (iOS Home Screen apps silently ignore window.print())
+      const pa = $('#printarea'); pa.innerHTML = '';
+      if (!standalone) {
+        pa.innerHTML = urls.map(u => `<img class="printimg" alt="" src="${u}">`).join('');
         await Promise.all($$('img', pa).map(im => (im.complete ? 0 : new Promise(res => { im.onload = im.onerror = res; }))));
-        window.print();
       }
+      const printNow = () => { lastExport.action = 'print'; try { window.print(); } catch (e) { toast('Print isn’t available here · use Save / Share PDF'); } return 'print'; };
+      const btns = [];
+      if (pdfFile) btns.push({ label: canSharePdf ? 'Save / Share PDF…' : 'Download PDF', value: pdfNow, bold: true });
+      if (canShareFiles) btns.push({ label: 'Share / Save Image…', value: shareNow, bold: !pdfFile });
+      btns.push({ label: r.pages.length > 1 ? 'Download PNGs' : 'Download PNG', value: 'dl', bold: !pdfFile && !canShareFiles });
+      if (!standalone) btns.push({ label: 'Print…', value: printNow });
+      btns.push({ label: 'Close', value: null });
+      const msg = `${r.pages.length > 1 ? r.pages.length + ' pages · ' : ''}Made on this device. Nothing is uploaded.` + (pdfFile ? '' : ` PDF couldn’t be made (${pdfError}) — save the image instead.`);
+      const a = await dialog({ title: label + ' report', msg, extra: box, stack: true, buttons: btns });
+      if (a === 'dl') download();
+      if (a !== 'print') pa.innerHTML = '';
       setTimeout(() => { if (!$('#printarea img')) urls.forEach(u => URL.revokeObjectURL(u)); }, 120000);
     } catch (e) {
       console.warn('export failed', e);

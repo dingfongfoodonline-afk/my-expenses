@@ -1,4 +1,4 @@
-/* My Money: designed report image (PNG), rendered fully on-device with <canvas>.
+/* My Money: designed report image (PNG) + PDF file (v1.8.4), rendered fully on-device with <canvas>.
    No network and no external fonts: system fonts render Thai (Thonburi / Sukhumvit on iOS, Noto Sans Thai elsewhere). */
 (function (root) {
   'use strict';
@@ -217,5 +217,48 @@
     }
     return { pages: out, blob: out[0].blob, width: out[0].width, height: out.reduce((s, p) => s + p.height, 0) };
   }
-  root.Report = { VERSION: '1.8.3', render, wrap, planPages, THEMES };
+
+  // v1.8.4: a real PDF file, built on this device (no library, no network). Each report page becomes one PDF page
+  // (A4 width, height to fit) holding the page as a JPEG. iOS Home Screen apps ignore window.print(), so the app
+  // shares/saves this file instead of relying on the print dialog.
+  function jpegOf(blob) {
+    return loadImage(blob).then(img => new Promise((res, rej) => {
+      if (!img) return rej(new Error('Could not read a report page for the PDF.'));
+      const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+      const ctx = cv.getContext('2d'); if (!ctx) return rej(new Error('Canvas is not available on this device.'));
+      ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0); if (img.close) img.close();
+      const done = b => { const w = cv.width, h = cv.height; cv.width = cv.height = 0; if (!b || !b.size) return rej(new Error('This phone could not create the PDF (out of memory).')); b.arrayBuffer().then(buf => res({ bytes: new Uint8Array(buf), w, h }), rej); };
+      try { cv.toBlob(done, 'image/jpeg', 0.9); } catch (e) { rej(e); }
+    }));
+  }
+  async function toPDF(pages, opts) {
+    opts = opts || {}; const onProgress = opts.onProgress;
+    if (!pages || !pages.length) throw new Error('Nothing to put in the PDF.');
+    const enc = new TextEncoder(), parts = [], offsets = []; let len = 0;
+    const put = x => { const u = typeof x === 'string' ? enc.encode(x) : x; parts.push(u); len += u.length; };
+    const obj = (n, body) => { offsets[n] = len; put(`${n} 0 obj\n`); body(); put('\nendobj\n'); };
+    const PW = 595.28; // A4 width in points
+    const n = pages.length, kids = [];
+    put('%PDF-1.4\n'); put(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+    for (let i = 0; i < n; i++) {
+      if (onProgress) onProgress(n > 1 ? `Making PDF page ${i + 1} of ${n}…` : 'Making PDF…');
+      const j = await jpegOf(pages[i].blob || pages[i]);
+      const ph = Math.min(14400, +(PW * j.h / j.w).toFixed(2)), pw = +(ph * j.w / j.h).toFixed(2);
+      const pg = 3 + i * 3, ct = pg + 1, im = pg + 2; kids.push(pg);
+      obj(im, () => { put(`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>\nstream\n`); put(j.bytes); put('\nendstream'); });
+      const cs = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+      obj(ct, () => put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
+      obj(pg, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`));
+    }
+    obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
+    obj(2, () => put(`<< /Type /Pages /Count ${n} /Kids [${kids.map(k => k + ' 0 R').join(' ')}] >>`));
+    const info = 3 + n * 3; const title = String(opts.title || 'My Money report').replace(/[^\x20-\x7E]/g, '').replace(/[()\\]/g, '');
+    obj(info, () => put(`<< /Title (${title}) /Producer (My Money ${root.Report ? root.Report.VERSION : ''}) >>`));
+    const xref = len, size = info + 1;
+    let x = `xref\n0 ${size}\n0000000000 65535 f \n`;
+    for (let k = 1; k < size; k++) x += String(offsets[k]).padStart(10, '0') + ' 00000 n \n';
+    put(x + `trailer\n<< /Size ${size} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  root.Report = { VERSION: '1.8.4', render, toPDF, wrap, planPages, THEMES };
 })(self);
