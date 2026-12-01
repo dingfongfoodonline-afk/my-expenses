@@ -834,3 +834,25 @@ h1 { font-size: 34px; line-height: 40px; font-weight: 800; letter-spacing: -.6px
 .toast .toastbtn { margin-left: 12px; color: #7DD3FC; font-weight: 700; font-size: 15px; pointer-events: auto; }
 #settlesheet .sheet-title { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; font-size: 16px; }
 #settle-ok, #settle-cancel { white-space: nowrap; flex: none; }
+
+/* v1.8.6: Pending entries sheet */
+.pendsum { margin: 4px 0 14px; padding: 16px 18px; border-radius: 26px; color: #fff; background: linear-gradient(135deg, #4C3BCF, #2F5BEA 55%, #1E88E5); box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 14px 30px -18px rgba(47,91,234,.9); }
+.pendsum .ps-l { font-size: 13px; font-weight: 600; opacity: .9; text-transform: uppercase; letter-spacing: .02em; }
+.pendsum .ps-v { font-size: 36px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin: 2px 0 6px; }
+.pendsum .ps-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; opacity: .95; flex-wrap: wrap; }
+.pendlist .prow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; border-bottom: .5px solid var(--glass-line, rgba(0,0,0,.08)); }
+.pendlist .prow:last-child { border-bottom: 0; }
+.pendlist .prow:active { background: var(--fill); }
+.pendlist .prow .pi { flex: none; width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center; font-size: 17px; background: var(--fill); }
+.pendlist .prow.salary .pi { background: rgba(21,128,61,.14); }
+.pendlist .prow.linked .pi { background: rgba(67,56,202,.14); }
+.pendlist .prow .pt { flex: 1; min-width: 0; }
+.pendlist .prow .pn { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pendlist .prow .pd { font-size: 12.5px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pendlist .prow .pa { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pendlist .prow .pc { color: var(--text3, #C7C7CC); font-size: 20px; margin-left: -4px; }
+.pendlist .prow.off { opacity: .55; }
+.pendlist .pempty { padding: 18px; text-align: center; color: var(--text2); }
+.pendfoot { margin-top: 10px; }
+#pend-off .flabel { margin-top: 16px; }
+.pendhist { margin-top: 16px; width: 100%; }

@@ -260,5 +260,5 @@
     put(x + `trailer\n<< /Size ${size} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
     return new Blob(parts, { type: 'application/pdf' });
   }
-  root.Report = { VERSION: '1.8.5', render, toPDF, wrap, planPages, THEMES };
+  root.Report = { VERSION: '1.8.6', render, toPDF, wrap, planPages, THEMES };
 })(self);

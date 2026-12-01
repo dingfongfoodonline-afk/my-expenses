@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.5';
+  const APP_VERSION = '1.8.6';
 
   const state = {
     entries: [],
@@ -379,6 +379,7 @@
 
   function render() {
     syncLink(); syncSalary(); reconcileHistory(); reconcileStamps(); renderStamps();
+    if (!$('#pendsheet').hidden) renderPending();
     if (state.view === 'home') renderHome();
     else if (state.view === 'summary') renderSummary();
     else if (state.view === 'moneyleft') renderMoneyLeft();
@@ -566,6 +567,42 @@
     setTimeout(() => { if (!sh.classList.contains('show')) { sh.hidden = true; if (!$$('.sheet.show').length) sc.hidden = true; } }, 340);
   }
 
+
+  // ---------- v1.8.6 Pending · รอรับ entries sheet ----------
+  // Tapping the Pending box used to open only the Pending *history* (a change log), so the entries that make up Pending could not be
+  // seen or opened from there. This sheet lists exactly the entries counted in Pending (salary when on, the Money Mother link, normal
+  // pending entries); tapping one opens its own edit sheet and returns here after Save/Cancel. History stays one tap away.
+  let pendReturn = false;
+  const inPending = it => it.status !== 'received' && !(it.link === 'salary' && it.on === false);
+  function pendRowHTML(it) {
+    const sal = isSalary(it), lk = isLinked(it), off = sal && it.on === false;
+    const icon = sal ? '💰' : lk ? '🔗' : (it.tag === 'etax' ? '🧾' : '⏳');
+    let sub = it.date ? fmtDate(it.date) : 'no date';
+    if (sal) sub = (off ? 'Salary off · not in Total' : 'Salary · monthly') + (it.date ? ' · ' + fmtDate(it.date) : '');
+    else if (lk) { const t = L.mmTotals(state.mm.items); sub = `Auto = Mom owes · ${t.owedCount} ${t.owedCount === 1 ? 'item' : 'items'}`; }
+    else if (it.tag) sub += ' · ' + it.tag;
+    if (!sal && !lk && it.note) sub += ' · ' + it.note.split('\n')[0];
+    return `<button type="button" class="prow${sal ? ' salary' : ''}${lk ? ' linked' : ''}${off ? ' off' : ''}" data-pid="${esc(it.id)}"><span class="pi">${icon}</span>
+      <span class="pt"><div class="pn">${esc(it.name)}</div><div class="pd">${esc(sub)}</div></span><span class="pa">${mlm(it.amount)}</span><span class="pc">›</span></button>`;
+  }
+  function pendingEntries() {
+    const pend = L.sortItems(state.ml.items.filter(i => i.status !== 'received'));
+    const pinned = pend.filter(i => i.link === 'salary' || i.link === 'mm').sort((a, b) => (a.link === 'salary' ? 0 : 1) - (b.link === 'salary' ? 0 : 1));
+    const all = pinned.concat(pend.filter(i => i.link !== 'salary' && i.link !== 'mm'));
+    return { counted: all.filter(inPending), off: all.filter(i => !inPending(i)) };
+  }
+  function renderPending() {
+    const t = L.mlTotals(state.ml.accounts, state.ml.items), { counted, off } = pendingEntries();
+    const n = counted.length + (counted.length === 1 ? ' entry' : ' entries');
+    $('#pend-total').textContent = mlm(t.pending); $('#pend-count').textContent = n;
+    $('#pend-upd').textContent = 'Pending updated · อัปเดตรอรับ ' + stampText(lastPendingTs());
+    $('#pend-list').innerHTML = counted.length ? counted.map(pendRowHTML).join('') : '<div class="pempty">No pending entries · ไม่มีรายการรอรับ</div>';
+    $('#pend-foot').textContent = mlm(counted.reduce((a, i) => a + i.amount, 0)); $('#pend-foot-s').textContent = n;
+    $('#pend-off').innerHTML = off.length ? `<div class="flabel">Not counted · ไม่นับในยอดรอรับ</div><div class="items pendlist">${off.map(pendRowHTML).join('')}</div>` : '';
+  }
+  function openPending() { renderPending(); showSheetEl($('#pendsheet')); }
+  function closePending() { pendReturn = false; hideSheetEl($('#pendsheet')); }
+  function pendOpenEntry(it) { pendReturn = true; hideSheetEl($('#pendsheet')); openMLSheet(it, 'ml'); }
   // ---------- Money Left · เงินคงเหลือ ----------
   let mlform = null; let mlPhotoURL = null;
   function fmtDate(d) { const [y, m, dd] = String(d).split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
@@ -1112,6 +1149,7 @@
   }
   function closeMLSheet() {
     hideSheetEl($('#mlsheet'));
+    if (pendReturn) { pendReturn = false; setTimeout(() => { if (!mlform && DB.isUnlocked() && $('#pendsheet').hidden) openPending(); }, 360); } // v1.8.6: back to the Pending list
     if (mlPhotoURL) { URL.revokeObjectURL(mlPhotoURL); mlPhotoURL = null; }
     mlform = null;
   }
@@ -1262,7 +1300,7 @@
       if (!g || g.mode === 'peek') return;
       const dx = ev.clientX - g.x0, dy = ev.clientY - g.y0;
       if (!g.mode) {
-        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { cancel(); if (g.row.classList.contains('linked') || g.row.classList.contains('salary')) { g.mode = 'scroll'; if (dx < 0) { suppress(); toast('🔗 Linked to Money Mother · can’t be deleted (Unlink first)'); } return; } g.mode = 'swipe'; }
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { cancel(); if (g.row.classList.contains('linked') || g.row.classList.contains('salary')) { g.mode = 'scroll'; if (dx < 0) { suppress(); toast(g.row.classList.contains('salary') ? '💰 Salary entry · can’t be deleted (turn it off instead)' : '🔗 Linked to Money Mother · can’t be deleted (Unlink first)'); } return; } g.mode = 'swipe'; }
         else if (Math.abs(dy) > 10) { g.mode = 'scroll'; cancel(); return; }
         else return;
       }
@@ -1392,7 +1430,11 @@
     $('#hist-filter').addEventListener('change', ev => { histKey = ev.target.value; renderHistory(); });
     $('#ml-stamps').addEventListener('click', ev => openHistory(ev.target.closest('#ml-pend-stamp') ? 'pending' : 'total'));
     $('#ml-total').addEventListener('click', () => openHistory('total'));
-    $('#ml-pending-col').addEventListener('click', () => openHistory('pending'));
+    $('#ml-pending-col').addEventListener('click', openPending);
+    $('#pend-close').addEventListener('click', closePending);
+    $('#pend-add').addEventListener('click', () => { pendReturn = true; hideSheetEl($('#pendsheet')); openMLSheet(null, 'ml'); });
+    $('#pend-history').addEventListener('click', () => { closePending(); setTimeout(() => openHistory('pending'), 200); });
+    $('#pendsheet').addEventListener('click', ev => { const r = ev.target.closest('[data-pid]'); if (!r) return; const it = state.ml.items.find(i => i.id === r.dataset.pid); if (it) pendOpenEntry(it); else renderPending(); });
     $('#ml-history').addEventListener('click', () => openHistory('total'));
     $('#ml-delete-top').addEventListener('click', deleteMLItem);
   }
@@ -1749,7 +1791,7 @@
     if (form) closeSheet(); if (mlform) closeMLSheet(); if (acform) closeAcctSheet(); closePeek(); if (!$('#viewer').hidden) closeViewer();
     $('#dlg').hidden = true;
     driveEpoch++; clearTimeout(driveTimer); if (driveCfg && driveBusy) driveDirty = true; driveCfg = null;
-    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle();
+    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle(); if (!$('#pendsheet').hidden) closePending();
     currentDEK = null; DB.setKey(null);
     stamps = null; stampPending.clear(); state.entries = []; state.ml = { bank: 0, bankUpdated: null, accounts: [], groups: [], items: [], snaps: [] }; state.mm = { items: [] };
     thumbURLs.forEach(v => revokeLater(v.url)); thumbURLs.clear();
@@ -2283,7 +2325,7 @@
     $('#catlist').addEventListener('click', ev => { const r = ev.target.closest('[data-cat]'); if (!r) return; state.filter = { month: state.sumMonth, category: r.dataset.cat, query: '' }; setView('moneyleft'); });
     // sheet
     $('#sheet-cancel').addEventListener('click', closeSheet);
-    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else closeSheet(); });
+    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else if (!$('#pendsheet').hidden) closePending(); else closeSheet(); });
     $('#sheet-save').addEventListener('click', saveForm);
     $('#form').addEventListener('submit', ev => { ev.preventDefault(); saveForm(); });
     $('#f-amount').addEventListener('input', ev => {
@@ -2402,6 +2444,6 @@
   }
 
   // exposed for automated tests only
-  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, openSettle, get settle() { return settle; }, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
+  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, openSettle, openPending, get settle() { return settle; }, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

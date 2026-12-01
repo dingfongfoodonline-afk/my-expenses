@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.5">
+<meta name="app-version" content="1.8.6">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -85,7 +85,7 @@
       <div class="bc-amount tap" id="ml-total" role="button" aria-label="Total, open balance history">฿0</div>
       <div class="bc-row">
         <div class="bc-col btn" id="ml-bank-btn" role="button" tabindex="0" aria-label="Bank accounts, open"><div class="mlcol"><div class="bc-sub" id="ml-bank-lbl">🏦 Bank · เงินในธนาคาร</div><div class="bc-val" id="ml-bank-val"><span id="ml-bank">฿0</span><span class="bankpen" id="ml-bank-pen" aria-hidden="true">✎</span></div><div class="bc-tiny" id="ml-bank-upd">Tap to set</div></div></div>
-        <button class="bc-col btn" id="ml-pending-col" aria-label="Pending, open pending history"><div class="mlcol"><div class="bc-sub">⏳ Pending · รอรับ</div><div class="bc-val" id="ml-pending">฿0</div><div class="bc-tiny" id="ml-pending-n">0 items</div></div></button>
+        <button class="bc-col btn" id="ml-pending-col" aria-label="Pending, show the entries"><div class="mlcol"><div class="bc-sub">⏳ Pending · รอรับ</div><div class="bc-val" id="ml-pending">฿0</div><div class="bc-tiny" id="ml-pending-n">0 items</div></div></button>
       </div>
       <div class="accts" id="ml-accts" hidden></div>
       <div class="cardbtns"><button class="addacct" id="ml-add-acct">＋ Add account · เพิ่มบัญชี</button><button class="addacct" id="ml-paste-sms">📋 Paste KBank SMS</button><button class="addacct" id="ml-history">📈 Balance history · ประวัติ</button></div>
@@ -472,6 +472,25 @@
   </div>
 </div>
 
+
+<!-- v1.8.6: Pending · รอรับ — the entries that make up Pending; tap one to edit it -->
+<div class="sheet" id="pendsheet" role="dialog" aria-modal="true" aria-labelledby="pend-title" hidden>
+  <div class="grabber"></div>
+  <div class="sheet-head">
+    <button class="textbtn" id="pend-close">Close</button>
+    <div class="sheet-title" id="pend-title">Pending · รอรับ</div>
+    <button class="textbtn" id="pend-add" aria-label="Add entry">＋</button>
+  </div>
+  <div class="sheet-body">
+    <div class="pendsum"><div class="ps-l">Pending now · รอรับตอนนี้</div><div class="ps-v" id="pend-total">฿0</div>
+      <div class="ps-row"><span id="pend-count">0 entries</span><span id="pend-upd">Pending updated · อัปเดตรอรับ —</span></div></div>
+    <div class="flabel">Entries in Pending · รายการที่รวมอยู่ · tap to edit</div>
+    <div class="items pendlist" id="pend-list"></div>
+    <div class="mltotal pendfoot"><div><div class="mlt-l">รวม · Pending total</div><div class="mlt-s" id="pend-foot-s">0 entries</div></div><div class="mlt-v" id="pend-foot">฿0</div></div>
+    <div id="pend-off"></div>
+    <button type="button" class="movebtn pendhist" id="pend-history">📈 Pending history · ประวัติยอดรอรับ</button>
+  </div>
+</div>
 
 <!-- v1.8.5: Mom returned · settle owed Money Mother entries (all or chosen) -->
 <div class="sheet" id="settlesheet" role="dialog" aria-modal="true" aria-labelledby="settle-title" hidden>
