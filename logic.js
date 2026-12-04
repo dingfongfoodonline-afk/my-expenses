@@ -439,8 +439,109 @@
     return { put, del, item: keep, cfg: c, rolled };
   }
 
+
+  // ---------- v1.8.7 receipt OCR parsing (amount + date). Name is left to the user. ----------
+  const THAI_DIGITS = { '๐':'0','๑':'1','๒':'2','๓':'3','๔':'4','๕':'5','๖':'6','๗':'7','๘':'8','๙':'9' };
+  const THAI_MONTHS = {
+    'มกราคม':1,'ม.ค.':1,'ม.ค':1,'มค':1,
+    'กุมภาพันธ์':2,'ก.พ.':2,'ก.พ':2,'กพ':2,
+    'มีนาคม':3,'มี.ค.':3,'มี.ค':3,'มีค':3,
+    'เมษายน':4,'เม.ย.':4,'เม.ย':4,'เมย':4,
+    'พฤษภาคม':5,'พ.ค.':5,'พ.ค':5,'พค':5,
+    'มิถุนายน':6,'มิ.ย.':6,'มิ.ย':6,'มิย':6,
+    'กรกฎาคม':7,'ก.ค.':7,'ก.ค':7,'กค':7,
+    'สิงหาคม':8,'ส.ค.':8,'ส.ค':8,'สค':8,
+    'กันยายน':9,'ก.ย.':9,'ก.ย':9,'กย':9,
+    'ตุลาคม':10,'ต.ค.':10,'ต.ค':10,'ตค':10,
+    'พฤศจิกายน':11,'พ.ย.':11,'พ.ย':11,'พย':11,
+    'ธันวาคม':12,'ธ.ค.':12,'ธ.ค':12,'ธค':12
+  };
+  const EN_MONTHS = { jan:1,january:1,feb:2,february:2,mar:3,march:3,apr:4,april:4,may:5,jun:6,june:6,jul:7,july:7,aug:8,august:8,sep:9,sept:9,september:9,oct:10,october:10,nov:11,november:11,dec:12,december:12 };
+  function ymd(y, m, d) {
+    y = +y; m = +m; d = +d;
+    if (y >= 2400) y -= 543; // Buddhist Era
+    else if (y >= 100 && y < 1800) return null;
+    else if (y < 100) y = y >= 50 ? y + 2500 - 543 : y + 2000; // 67 → 2024 (พ.ศ. 2567); 26 → 2026
+    if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > daysInMonth(y + '-' + pad(m))) return null;
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  function normalizeReceipt(text) {
+    let s = String(text || '').replace(/\u00a0/g, ' ').replace(/[๐-๙]/g, ch => THAI_DIGITS[ch] || ch);
+    s = s.replace(/[฿]/g, '฿').replace(/[–—]/g, '-');
+    return s;
+  }
+  function parseReceiptAmount(text) {
+    const s = normalizeReceipt(text);
+    const KEY = /total|amount|grand\s*total|net|รวม(?:ยอด)?|ยอด(?:รวม|ชำระ|เงิน)?|สุทธิ|ชำระ|จำนวน(?:เงิน)?|บาท|thb|โอน(?:ออก|เงิน)?|เงินโอน/i;
+    const LOW = /คงเหลือ|เหลือ|balance|change|ทอน|discount|ส่วนลด/i;
+    const UNIT = /(?:mg|ml|kg|g|ชิ้น|x\d|%|มก|มล)\b/i;
+    const re = /(?:฿|THB)?\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{1,2}))?\s*(?:บาท|บ\.|THB|฿)?/gi;
+    const cands = [];
+    let m;
+    while ((m = re.exec(s))) {
+      const idx = m.index, raw = m[0];
+      // dates like 15/11/2026 or 15.11.26
+      const around = s.slice(Math.max(0, idx - 1), idx + raw.length + 2);
+      if (/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(around.trim()) || /\d[./-]$/.test(s.slice(Math.max(0, idx - 3), idx) + m[1])) continue;
+      if (UNIT.test(s.slice(idx + raw.length, idx + raw.length + 6))) continue;
+      const cents = parseBaht(m[1] + (m[2] != null ? '.' + m[2] : ''));
+      if (cents == null || cents <= 0 || cents > 999999999) continue;
+      // a bare year (2026) sitting in a date is not an amount
+      if (m[2] == null && !/,/.test(m[1]) && +m[1] >= 1990 && +m[1] <= 2100 && !/฿|บาท|THB/i.test(raw) && !/฿|บาท|THB/i.test(s.slice(idx + raw.length, idx + raw.length + 8))) continue;
+      const ls = s.lastIndexOf('\n', idx) + 1, le = s.indexOf('\n', idx);
+      const line = s.slice(ls, le < 0 ? s.length : le);
+      const win = s.slice(Math.max(0, idx - 48), idx + raw.length + 16);
+      let score = 0;
+      const near = s.slice(Math.max(ls, idx - 20), idx + raw.length + 12);
+      if (KEY.test(near)) score += 120;
+      else if (KEY.test(line)) score += 25;
+      else if (KEY.test(win)) score += 15;
+      if (/฿|บาท|THB/i.test(raw) || /฿|บาท|THB/i.test(line)) score += 25;
+      if (m[2] != null && m[2].length === 2) score += 15;
+      if (LOW.test(line)) score -= 80;
+      else if (LOW.test(win) && !KEY.test(line)) score -= 20;
+      if (/,/.test(m[1])) score += 8;
+      score += Math.min(20, Math.log10(cents + 1) * 4);
+      cands.push({ cents, score, idx });
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => b.score - a.score || b.cents - a.cents || a.idx - b.idx);
+    return cands[0].cents;
+  }
+  function parseReceiptDate(text) {
+    const s = normalizeReceipt(text);
+    const hits = [];
+    const consider = (iso, idx, bonus) => { if (iso) hits.push({ iso, idx, bonus: bonus || 0 }); };
+    const near = idx => /วันที่|date|เมื่อ|ว\.ด\.ป|ลงวันที่/i.test(s.slice(Math.max(0, idx - 24), idx + 8)) ? 50 : 0;
+    // 2026-11-15 or 15/11/2026 or 15-11-69 or 15.11.2569
+    const rx = /(?<!\d)(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?!\d)|(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?!\d)/g;
+    let m;
+    while ((m = rx.exec(s))) {
+      if (m[1]) consider(ymd(m[1], m[2], m[3]), m.index, near(m.index));
+      else consider(ymd(m[6], m[5], m[4]), m.index, near(m.index)); // D/M/Y (Thai / UK)
+    }
+    // 15 Nov 2026, Nov 15, 2026, 15 November 2026
+    const rxEn = /(?<!\w)(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{2,4})(?!\d)|(?<!\w)([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{2,4})(?!\d)/g;
+    while ((m = rxEn.exec(s))) {
+      if (m[2]) { const mo = EN_MONTHS[m[2].toLowerCase()]; if (mo) consider(ymd(m[3], mo, m[1]), m.index, near(m.index) + 10); }
+      else { const mo = EN_MONTHS[m[4].toLowerCase()]; if (mo) consider(ymd(m[6], mo, m[5]), m.index, near(m.index) + 10); }
+    }
+    // 15 ธ.ค. 2569 / 15 ธันวาคม 2026 / 15 ธ.ค. 69
+    const rxTh = /(?<!\d)(\d{1,2})\s*([ก-ฮ.]{1,12})\s*(?:พ\.?\s*ศ\.?\s*)?(\d{2,4})(?!\d)/g;
+    while ((m = rxTh.exec(s))) {
+      const mo = THAI_MONTHS[m[2]] || THAI_MONTHS[m[2].replace(/\s/g, '')];
+      if (mo) consider(ymd(m[3], mo, m[1]), m.index, near(m.index) + 20);
+    }
+    if (!hits.length) return null;
+    hits.sort((a, b) => b.bonus - a.bonus || a.idx - b.idx);
+    return hits[0].iso;
+  }
+  function parseReceipt(text) {
+    const raw = String(text || '');
+    return { amount: parseReceiptAmount(raw), date: parseReceiptDate(raw), text: raw };
+  }
   const api = { LINK_ID, LINK_NAME, linkTitleMatch, linkAmount, ensureLink, SALARY_ID, SALARY_DEFAULT, salaryShort, salaryName, salaryLooksAuto, salaryDate, normSalary, ensureSalary, countsInPending, histSnapshot, histDiff, histBackfill, normHistory, histSeries, mlSig, mmSig, stampFallback, applyStamp, mmTotals, mmText, parseBaht, parseKBankSMS, parseBalanceText, MAIN_ACCOUNT_ID, sortAccounts, acctTotal, legacyAccount, normAccounts, sortGroups, sortItems, flattenML, mlTotals, fmtPlain, mlText, EXPENSE_CATS, INCOME_CATS, PALETTE, allCategories, findCategory, toCents, fmtMoney, dayKey, monthKey, monthLabel,
     addMonths, daysInMonth, dayLabel, toLocalInputs, fromLocalInputs, totals, filterEntries, sortNewest, groupByDay,
-    monthSummary, monthsWithData, validateEntry, uid, slug };
+    monthSummary, monthsWithData, validateEntry, uid, slug, parseReceipt, parseReceiptAmount, parseReceiptDate, normalizeReceipt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -124,3 +124,15 @@ Settled entries become **Repaid · คืนแล้ว** with today's date (sa
 
 ## Pending · รอรับ entries (v1.8.6)
 Tapping the **Pending · รอรับ** box on Main Money now opens a sheet listing exactly the entries that make up Pending: 💰 Salary (when on), 🔗 Money Mother (= Mom owes) and every pending entry, with name, date and amount. The rows add up to the Pending total shown at the top and in the footer. Tap a row to open its own sheet (normal entries: edit name, amount, date, note, photos; Salary: amount/on-off/payday; Money Mother: auto amount), and Save or Cancel brings you back to the list. ＋ adds an entry. A salary that is turned off is shown under "Not counted". **Pending history** is one tap away at the bottom, and the "Pending updated" time is shown at the top.
+
+## Multi-select and Scan receipt (v1.8.7)
+**Select several entries** on Main Money or Money Mother: tap **Select · เลือก** on the list, or long-press a row. Tick rows (or Select all / Clear). A bar above the tab bar offers:
+- **Received / Repaid** (or “back to pending / owed” when the selection is already received)
+- **Move** between Main Money and Money Mother
+- **Copy** as text
+- **Delete** (with confirm)
+The 💰 Salary and 🔗 Money Mother linked entries can’t be included (they have their own rules). Bulk received/repaid writes once, logs one Pending history row, updates the linked Money Mother amount, and offers **Undo**. Cancel or Done leaves Select mode; a normal tap still opens the edit sheet.
+
+**Add an entry** with ＋ and choose:
+- **Enter manually · กรอกเอง** — the usual form
+- **Scan receipt · สแกนใบเสร็จ** — pick a photo of a receipt or bank slip. Amount and date are read **on this phone** with Tesseract (English + Thai), nothing is uploaded. The name is left empty for you to type. The photo stays attached. If reading fails, a toast says so and you can type the amount yourself. You can also tap **Scan · อ่านยอด** on a photo already attached to an entry.

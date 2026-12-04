@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.6';
+  const APP_VERSION = '1.8.7';
 
   const state = {
     entries: [],
@@ -385,9 +385,11 @@
     else if (state.view === 'moneyleft') renderMoneyLeft();
     else if (state.view === 'mother') renderMother();
     else renderSettings();
+    renderSelectBar();
   }
 
   function setView(v) {
+    if (sel && ((sel.book === 'ml' && v !== 'moneyleft') || (sel.book === 'mm' && v !== 'mother'))) endSelect();
     state.view = v;
     $$('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === v));
@@ -651,18 +653,236 @@
   // v1.6.3: an item can hold several photos: photo/thumb = the first, morePhotos = the rest (Blob[])
   function morePhotosOf(it) { return it && Array.isArray(it.morePhotos) ? it.morePhotos.filter(b => b instanceof Blob) : []; }
   function photoCount(it) { return it && it.photo ? 1 + morePhotosOf(it).length : 0; }
+  // ---------- v1.8.7 multi-select + scan receipt ----------
+  let sel = null; // { book: 'ml'|'mm', ids: Set }
+  let addBook = 'ml', addPendReturn = false;
+  function selckHTML(it) {
+    const skip = isSalary(it) || isLinked(it), on = !!(sel && sel.ids.has(it.id) && !skip);
+    return `<span class="selck" aria-hidden="true">${on ? '✓' : ''}</span>`;
+  }
+  function selToolsHTML(book) {
+    if (sel && sel.book === book) return `<span class="seltools"><button type="button" class="linkbtn" data-selall="${book}">Select all</button> · <button type="button" class="linkbtn" data-selclear="${book}">Clear</button> · <button type="button" class="linkbtn" data-seldone="${book}">Done</button></span>`;
+    return `<button type="button" class="linkbtn" data-selstart="${book}">Select · เลือก</button>`;
+  }
+  function selectable(it, book) { return !!(it && !(book !== 'mm' && (isSalary(it) || isLinked(it)))); }
+  function selectedItems() {
+    if (!sel) return [];
+    const list = bookItems(sel.book);
+    return [...sel.ids].map(id => list.find(i => i.id === id)).filter(Boolean);
+  }
+  function startSelect(book, firstId) {
+    closeOpenRow(); closePeek();
+    sel = { book: book === 'mm' ? 'mm' : 'ml', ids: new Set() };
+    if (firstId) {
+      const it = findItem(firstId);
+      if (it && selectable(it, sel.book)) sel.ids.add(firstId);
+      else toast(isSalary(it) ? '💰 Salary can’t be selected in a group' : '🔗 The Money Mother linked entry can’t be selected');
+    }
+    haptic(); render();
+  }
+  function endSelect() { sel = null; document.body.classList.remove('selecting'); $('#selbar').hidden = true; $('#view-moneyleft').classList.remove('selecting'); $('#view-mother').classList.remove('selecting'); render(); }
+  function toggleSel(id) {
+    if (!sel) return;
+    const it = findItem(id);
+    if (!it || (sel.book === 'mm' ? bookOf(id) !== 'mm' : bookOf(id) !== 'ml')) return;
+    if (!selectable(it, sel.book)) { toast(isSalary(it) ? '💰 Salary can’t be selected in a group' : '🔗 The Money Mother linked entry can’t be selected'); return; }
+    if (sel.ids.has(id)) sel.ids.delete(id); else sel.ids.add(id);
+    const row = document.querySelector('.mlitem[data-id="' + id.replace(/"/g, '') + '"]');
+    if (row) { row.classList.toggle('selon', sel.ids.has(id)); const ck = $('.selck', row); if (ck) ck.textContent = sel.ids.has(id) ? '✓' : ''; }
+    renderSelectBar();
+  }
+  function selectAll(book) {
+    if (!sel || sel.book !== book) return;
+    bookItems(book).forEach(i => { if (selectable(i, book)) sel.ids.add(i.id); });
+    render();
+  }
+  function renderSelectBar() {
+    const bar = $('#selbar');
+    if (!sel) { if (bar) bar.hidden = true; document.body.classList.remove('selecting'); if ($('#view-moneyleft')) $('#view-moneyleft').classList.remove('selecting'); if ($('#view-mother')) $('#view-mother').classList.remove('selecting'); return; }
+    document.body.classList.add('selecting');
+    $('#view-moneyleft').classList.toggle('selecting', sel.book === 'ml');
+    $('#view-mother').classList.toggle('selecting', sel.book === 'mm');
+    bar.hidden = false;
+    const items = selectedItems(), n = items.length, mm = sel.book === 'mm';
+    const pend = items.filter(i => i.status !== 'received');
+    $('#sel-n').textContent = n + (n === 1 ? ' selected · ที่เลือก' : ' selected · ที่เลือก');
+    $('#sel-recv-l').textContent = mm ? (pend.length ? 'Repaid' : 'Owed again') : (pend.length ? 'Received' : 'Pending again');
+    $('#sel-move-l').textContent = mm ? 'To Main' : 'To Mom';
+    $$('#selbar .selbar-acts button').forEach(b => { b.disabled = !n; });
+  }
+
+  async function bulkReceiveOrBack() {
+    const items = selectedItems(); if (!items.length) return;
+    const mm = sel.book === 'mm';
+    const pend = items.filter(i => i.status !== 'received');
+    const rec = items.filter(i => i.status === 'received');
+    if (pend.length) return bulkMark(pend, true, mm);
+    if (rec.length) return bulkMark(rec, false, mm);
+  }
+  async function bulkMark(items, toReceived, mm) {
+    const sum = items.reduce((a, i) => a + i.amount, 0), n = items.length, ts = Date.now();
+    const verb = toReceived ? (mm ? 'repaid' : 'received') : (mm ? 'owed again' : 'pending again');
+    const title = toReceived ? (mm ? `Mark ${n} repaid? · แม่คืนแล้ว` : `Mark ${n} received? · ได้รับแล้ว`) : (mm ? `Move ${n} back to owed?` : `Move ${n} back to pending?`);
+    const bankable = !mm && toReceived;
+    const unbank = !mm && !toReceived && items.some(i => i.addedToBank);
+    const buttons = [];
+    if (bankable) buttons.push({ label: `Received + add ${mlm(sum)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' });
+    else if (unbank) buttons.push({ label: `Pending + subtract ${mlm(items.filter(i => i.addedToBank).reduce((a, i) => a + i.amount, 0))} from bank`, value: 'bank', bold: true }, { label: mm ? 'Back to owed' : 'Back to pending', value: 'only' });
+    else buttons.push({ label: mm ? (toReceived ? 'Repaid' : 'Back to owed') : (toReceived ? 'Received' : 'Back to pending'), value: 'only', bold: true });
+    buttons.push({ label: 'Cancel', value: null });
+    const a = await dialog({ title, msg: `${entriesWord(n)} · ${mlm(sum)}`, buttons, stack: true });
+    if (!a) return;
+    const bank = a === 'bank';
+    const before = items.map(i => Object.assign({}, i));
+    const upd = items.map(i => Object.assign({}, i, {
+      status: toReceived ? 'received' : 'pending',
+      receivedAt: toReceived ? ts : null,
+      addedToBank: toReceived && bank,
+      updated: ts,
+      settleBatch: 'bulk-' + ts.toString(36)
+    }));
+    const bankDelta = bank ? (toReceived ? sum : -items.filter(i => i.addedToBank).reduce((a, i) => a + i.amount, 0)) : 0;
+    const label = (toReceived ? (mm ? 'Mom returned ' : 'Received ') : (mm ? 'Back to owed ' : 'Back to pending ')) + mlm(sum) + ' (' + entriesWord(n) + ')' + (bank && toReceived ? ' (added to bank)' : bank ? ' (taken from bank)' : '');
+    try {
+      cause(label);
+      if (bankDelta) await mlAdjustPrimary(bankDelta, ts);
+      if (mm) await DB.putMMs(upd); else await DB.putMLs(upd);
+    } catch (e) { await dialog({ title: 'Couldn’t save', msg: String(e && e.message || e) }); return; }
+    const list = bookItems(mm ? 'mm' : 'ml');
+    for (const x of upd) { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; dropThumb(x.id); }
+    endSelect(); haptic(); render(); requestPersist();
+    toast('Marked ' + entriesWord(n) + ' ' + verb + ' · ' + mlm(sum), { label: 'Undo', run: () => undoBulkMark(before, bankDelta, mm, sum) });
+  }
+  async function undoBulkMark(before, bankDelta, mm, sum) {
+    const back = before.map(b => Object.assign({}, b, { updated: Date.now() }));
+    if (bankDelta) await mlAdjustPrimary(-bankDelta, Date.now());
+    if (mm) await DB.putMMs(back); else await DB.putMLs(back);
+    const list = bookItems(mm ? 'mm' : 'ml');
+    for (const x of back) { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; dropThumb(x.id); }
+    cause('Undo: ' + mlm(sum)); haptic(); render(); toast('Undone · ' + entriesWord(back.length));
+  }
+
+  async function bulkDelete() {
+    const items = selectedItems(); if (!items.length) return;
+    const sum = items.reduce((a, i) => a + i.amount, 0);
+    if (!(await confirmDlg('Delete ' + entriesWord(items.length) + '?', items.map(i => i.name + ' · ' + mlm(i.amount)).join('\n') + '\n\nThis can’t be undone.', 'Delete', true))) return;
+    cause('Deleted ' + mlm(sum) + ' (' + entriesWord(items.length) + ')');
+    const book = sel.book;
+    for (const it of items) await deleteBookItem(book, it.id);
+    endSelect(); haptic(); toast('Deleted · ' + entriesWord(items.length)); render();
+  }
+
+  async function bulkMove() {
+    const items = selectedItems(); if (!items.length) return;
+    const from = sel.book, to = from === 'mm' ? 'ml' : 'mm';
+    const banked = from === 'ml' ? items.filter(i => i.status === 'received' && i.addedToBank) : [];
+    const bankSum = banked.reduce((a, i) => a + i.amount, 0);
+    const toName = to === 'mm' ? 'Money Mother' : 'Main Money';
+    const buttons = [{ label: 'Move to ' + toName, value: 'move', bold: !banked.length }];
+    if (banked.length) buttons.unshift({ label: `Move + subtract ${mlm(bankSum)} from bank`, value: 'move-sub', bold: true });
+    buttons.push({ label: 'Cancel', value: null });
+    const a = await dialog({ title: 'Move ' + entriesWord(items.length) + ' to ' + toName + '?', msg: items.map(i => i.name + ' · ' + mlm(i.amount)).join('\n') + '\n\nPhotos, date, note and amount are kept. Status there: ' + (to === 'mm' ? 'Owed' : 'Pending') + '.', buttons, stack: true });
+    if (!a) return;
+    const ts = Date.now(), dest = bookItems(to);
+    let order = dest.length ? Math.max(...dest.map(i => i.order || 0)) : 0;
+    const moved = items.map(it => {
+      order += 1;
+      const x = Object.assign({}, it, {
+        id: (to === 'mm' ? 'm-' : 'i-') + L.uid(), status: 'pending', receivedAt: null, addedToBank: false, groupId: null,
+        order, updated: ts, movedFrom: from, movedAt: ts,
+        photo: it.photo || null, thumb: it.thumb || null, morePhotos: morePhotosOf(it).slice()
+      });
+      if (to === 'mm') { x.tag = ''; if (!x.date) x.date = L.dayKey(it.created || ts); }
+      return x;
+    });
+    cause('Moved ' + entriesWord(items.length) + (to === 'mm' ? ' to Money Mother' : ' to Main Money'));
+    try {
+      if (a === 'move-sub' && bankSum) await mlAdjustPrimary(-bankSum, ts);
+      if (to === 'mm') await DB.putMMs(moved); else await DB.putMLs(moved);
+      for (const x of moved) dest.push(x);
+      for (const it of items) await deleteBookItem(from, it.id);
+    } catch (e) { await dialog({ title: 'Move failed', msg: String(e && e.message || e) }); return; }
+    endSelect(); haptic(); toast('Moved ' + entriesWord(moved.length) + ' to ' + toName); requestPersist();
+    setView(to === 'mm' ? 'mother' : 'moneyleft');
+  }
+
+  function bulkCopy() {
+    const items = selectedItems(); if (!items.length) return;
+    const lines = items.map(i => (i.date ? i.date + '  ' : '') + i.name + '  ' + mlm(i.amount)).join('\n');
+    const text = lines + '\n' + 'รวม ' + mlm(items.reduce((a, i) => a + i.amount, 0));
+    showTextDialog('Copy selected · คัดลอกที่เลือก', text);
+  }
+
+  function openAddChooser(book, fromPend) {
+    addBook = book === 'mm' ? 'mm' : 'ml';
+    addPendReturn = !!fromPend;
+    $('#add-title').textContent = addBook === 'mm' ? 'Add Mom item · เพิ่มรายการแม่' : 'Add entry · เพิ่มรายการ';
+    showSheetEl($('#addsheet'));
+  }
+  function closeAddChooser() { hideSheetEl($('#addsheet')); }
+  function addManual() {
+    if (addPendReturn) pendReturn = true;
+    closeAddChooser();
+    openMLSheet(null, addBook);
+  }
+  function addScanPick() {
+    // Must open the file picker inside this tap (iOS drops it after an await)
+    $('#scan-file').click();
+  }
+  async function fillFromReceipt(file, isNew) {
+    let photo, thumb;
+    try {
+      const p = await processPhoto(file);
+      photo = p.photo; thumb = p.thumb;
+    } catch (e) {
+      await dialog({ title: 'Photo problem', msg: (e && e.message) || 'Could not use that photo.' });
+      return null;
+    }
+    if (isNew) {
+      if (addPendReturn) pendReturn = true;
+      closeAddChooser();
+      openMLSheet(null, addBook);
+      if (!mlform) return photo;
+      mlform.photo = photo; mlform.thumb = thumb; mlRenderPhoto();
+      $('#ml-name').value = '';
+    } else if (mlform) {
+      if (!mlform.photo) { mlform.photo = photo; mlform.thumb = thumb; } else mlform.more.push(photo);
+      mlRenderPhoto();
+    }
+    await runOcrIntoForm(photo);
+    return photo;
+  }
+  async function runOcrIntoForm(blob) {
+    const ban = $('#ml-scan-ban');
+    if (ban) { ban.hidden = false; ban.textContent = 'Reading the receipt on this phone…'; }
+    try {
+      if (!window.OCR || !window.OCR.recognize) throw new Error('Scanner missing');
+      const r = await window.OCR.recognize(blob, t => { if (ban) ban.textContent = t; });
+      const bits = [];
+      if (r && r.amount != null) { $('#ml-amount').value = (r.amount / 100).toFixed(2).replace(/\.00$/, ''); bits.push(mlm(r.amount)); }
+      if (r && r.date) { $('#ml-date').value = r.date; bits.push(fmtDate(r.date)); }
+      if (!bits.length) toast("Couldn't read amount — enter manually");
+      else toast('Read ' + bits.join(' · ') + (r.amount == null ? " — couldn't read the amount, enter it" : '') + ' · type the name');
+      return r;
+    } catch (e) {
+      console.warn('ocr failed', e);
+      toast("Couldn't read amount — enter manually");
+      return null;
+    } finally { if (ban) ban.hidden = true; }
+  }
+
   function linkedItemHTML(it) {
     const t = L.mmTotals(state.mm.items); const url = thumbURL(it);
     const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
     const sub = ['Auto · ' + t.owedCount + (t.owedCount === 1 ? ' item owed' : ' items owed'), it.note ? esc(it.note.split('\n')[0]) : null].filter(Boolean).join(' · ');
-    return `<div class="mlitem linked" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">
+    return `<div class="mlitem linked sel-skip" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">${selckHTML(it)}
       <div class="mlslide"><span class="mllinkico" aria-hidden="true">🔗</span>
       <button class="mlbody" data-mlitem="${esc(it.id)}">${ico}<div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span></div><div class="it-sub"><span class="linkpill">🔗 Money Mother</span> ${sub}</div></div>
       <div class="it-amt" id="ml-link-amt">${mlm(it.amount)}</div></button></div></div>`;
   }
   function salaryItemHTML(it) {
     const on = it.on !== false;
-    return `<div class="mlitem salary ${on ? '' : 'saloff'}" data-id="${esc(it.id)}">
+    return `<div class="mlitem salary ${on ? '' : 'saloff'} sel-skip" data-id="${esc(it.id)}">${selckHTML(it)}
       <div class="mlslide"><span class="mllinkico" aria-hidden="true">💰</span>
       <button class="mlbody" data-mlitem="${esc(it.id)}"><div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span></div>
       <div class="it-sub"><span class="salpill">${on ? '💰 Salary · On' : '💰 Salary · Off'}</span> ${esc(it.date ? fmtDate(it.date) : '')}${on ? '' : ' · not in Total'}</div></div>
@@ -675,7 +895,8 @@
     const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
     const sub = rec ? [it.receivedAt ? (mm ? 'repaid ' : 'received ') + esc(fmtStamp(it.receivedAt)) : null, it.addedToBank ? 'added to bank' : null, mm && it.date ? 'spent ' + esc(fmtDate(it.date)) : null].filter(Boolean).join(' · ')
       : [it.date ? esc(fmtDate(it.date)) : null, it.note ? esc(it.note.split('\n')[0]) : null, it.photo ? '📷' + (photoCount(it) > 1 ? ' ' + photoCount(it) : '') : null].filter(Boolean).join(' · ');
-    return `<div class="mlitem ${rec ? 'rec' : ''}" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">
+    const onSel = !!(sel && sel.ids.has(it.id));
+    return `<div class="mlitem ${rec ? 'rec' : ''}${onSel ? ' selon' : ''}" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">${selckHTML(it)}
       <button class="mldel" data-del="${esc(it.id)}" aria-label="Delete ${esc(it.name)}"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Delete · ลบ</span></button>
       <div class="mlslide"><button class="mlcheck ${rec ? 'done' : ''}" data-${rec ? 'unrecv' : 'recv'}="${esc(it.id)}" aria-label="${rec ? (mm ? 'Move back to owed' : 'Move back to pending') : (mm ? 'Mark repaid' : 'Mark received')}"><i></i></button>
       <button class="mlbody" data-mlitem="${esc(it.id)}">${ico}<div class="it-main"><div class="it-title"><span class="t">${esc(it.name)}</span>${it.tag ? `<span class="tagpill">${esc(it.tag)}</span>` : ''}</div>${sub ? `<div class="it-sub">${sub}</div>` : ''}</div>
@@ -691,7 +912,7 @@
     $('#mm-settle-sub').textContent = `${t.owedCount} owed · ${mlm(t.owed)} · all or choose entries`;
     if (!$('#settlesheet').hidden && settle) renderSettle();
     const owed = L.sortItems(items.filter(i => i.status !== 'received'));
-    $('#mm-list').innerHTML = `<div class="flabel">Mom owes · แม่ค้าง</div><div class="items">${owed.map(it => mlItemHTML(it, false, 'mm')).join('')}<button class="mladd" data-additem="mm">＋ Add item · เพิ่มรายการ</button></div>
+    $('#mm-list').innerHTML = `<div class="flabel">Mom owes · แม่ค้าง ${selToolsHTML('mm')}</div><div class="items">${owed.map(it => mlItemHTML(it, false, 'mm')).join('')}<button class="mladd" data-additem="mm">＋ Add item · เพิ่มรายการ</button></div>
       <div class="mltotal"><div><div class="mlt-l">Outstanding · ค้างอยู่</div><div class="mlt-s">${t.owedCount} owed · repaid ${mlm(t.repaid)}</div></div><div class="mlt-v" id="mm-total-foot">${mlm(t.owed)}</div></div>`;
     $('#mm-empty').hidden = !!items.length;
     const rec = items.filter(i => i.status === 'received').sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
@@ -897,7 +1118,7 @@
     const pinned = pend.filter(i => i.link === 'salary' || i.link === 'mm').sort((a, b) => (a.link === 'salary' ? 0 : 1) - (b.link === 'salary' ? 0 : 1));
     const rest = pend.filter(i => i.link !== 'salary' && i.link !== 'mm');
     const shown = pinned.concat(rest);
-    $('#ml-groups').innerHTML = `<div class="flabel">Entries · รายการ</div><div class="items">${shown.map(it => mlItemHTML(it, false)).join('')}<button class="mladd" data-additem="1">＋ Add entry · เพิ่มรายการ</button></div>
+    $('#ml-groups').innerHTML = `<div class="flabel">Entries · รายการ ${selToolsHTML('ml')}</div><div class="items">${shown.map(it => mlItemHTML(it, false)).join('')}<button class="mladd" data-additem="1">＋ Add entry · เพิ่มรายการ</button></div>
       <div class="mltotal"><div><div class="mlt-l">รวม · Total</div><div class="mlt-s">${ac.length === 1 ? esc(ac[0].name) : 'บัญชี'} ${mlm(t.bank)} + รายการ ${mlm(t.pending)}</div></div><div class="mlt-v" id="ml-total-foot">${mlm(t.total)}</div></div>`;
     $('#ml-empty').hidden = !!(ml.items.length || ml.bankUpdated);
 
@@ -1284,7 +1505,8 @@
     const suppress = () => { suppressClick = true; setTimeout(() => { suppressClick = false; }, 400); };
     document.addEventListener('pointerdown', ev => {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-      if (ev.target.closest('#dlg, .sheet, #peek, #viewer, #lock')) return;
+      if (sel) return;
+      if (ev.target.closest('#dlg, .sheet, #peek, #viewer, #lock, #selbar')) return;
       const inRoot = root.contains(ev.target);
       const row = inRoot ? ev.target.closest('.mlitem') : null;
       if (openRow && row !== openRow) { closeOpenRow(); if (inRoot) suppress(); g = null; return; } // tap elsewhere just closes the open row
@@ -1292,8 +1514,13 @@
       const base = row === openRow ? -DEL_W : 0;
       g = { row, x0: ev.clientX, y0: ev.clientY, base, x: base, mode: null };
       cancel();
-      if (row.dataset.peek && !ev.target.closest('.mlcheck') && !base) {
-        timer = setTimeout(() => { timer = null; if (!g || g.mode) return; g.mode = 'peek'; peeking = true; suppress(); openPeek(findItem(row.dataset.peek)); }, 400);
+      if (!ev.target.closest('.mlcheck, .mldel, .selck') && !base) {
+        timer = setTimeout(() => {
+          timer = null; if (!g || g.mode) return;
+          const book = $('#view-mother').contains(g.row) ? 'mm' : 'ml';
+          g.mode = 'select'; suppress();
+          if (sel) toggleSel(g.row.dataset.id); else startSelect(book, g.row.dataset.id);
+        }, 480);
       }
     });
     window.addEventListener('pointermove', ev => {
@@ -1327,6 +1554,19 @@
     roots.forEach(r => r.addEventListener('contextmenu', ev => { if (ev.target.closest('.mlitem')) ev.preventDefault(); }));
     $('#peek').addEventListener('click', closePeek);
   }
+  function handleSelectClick(ev, book) {
+    const t = ev.target;
+    const start = t.closest('[data-selstart]');
+    if (start) { ev.preventDefault(); ev.stopPropagation(); startSelect(start.dataset.selstart); return true; }
+    const all = t.closest('[data-selall]'); if (all) { ev.preventDefault(); ev.stopPropagation(); selectAll(all.dataset.selall); return true; }
+    const clr = t.closest('[data-selclear]'); if (clr) { ev.preventDefault(); ev.stopPropagation(); if (sel) { sel.ids.clear(); render(); } return true; }
+    const done = t.closest('[data-seldone]'); if (done) { ev.preventDefault(); ev.stopPropagation(); endSelect(); return true; }
+    if (sel && sel.book === book) {
+      const row = t.closest('.mlitem');
+      if (row) { ev.preventDefault(); ev.stopPropagation(); toggleSel(row.dataset.id); return true; }
+    }
+    return false;
+  }
   function bindMoneyLeft() {
     bindPeek();
     $('#ml-bank-btn').addEventListener('keydown', ev => { if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.id === 'ml-bank-btn') { ev.preventDefault(); ev.currentTarget.click(); } });
@@ -1350,20 +1590,24 @@
     $('#ml-copy').addEventListener('click', doCopy); $('#ml-copy-top').addEventListener('click', doCopy);
     $('#view-moneyleft').addEventListener('click', ev => {
       const t = ev.target;
+      if (handleSelectClick(ev, 'ml')) return;
       let b;
+      if (t.closest('.ico') && !sel) { const row = t.closest('.mlitem'); const it = row && findItem(row.dataset.id); if (it && it.photo) { openPeek(it); ev.preventDefault(); return; } }
       if ((b = t.closest('[data-acct]'))) { const x = state.ml.accounts.find(a => a.id === b.dataset.acct); if (x) openAcctSheet(x); return; }
       if ((b = t.closest('[data-recv]'))) { const it = state.ml.items.find(i => i.id === b.dataset.recv); if (it) markReceived(it); return; }
       if ((b = t.closest('[data-unrecv]'))) { const it = state.ml.items.find(i => i.id === b.dataset.unrecv); if (it) markPending(it); return; }
       if ((b = t.closest('[data-mlitem]'))) { const it = state.ml.items.find(i => i.id === b.dataset.mlitem); if (it) openMLSheet(it, 'ml'); return; }
-      if ((b = t.closest('[data-additem]'))) { openMLSheet(null, 'ml'); return; }
+      if ((b = t.closest('[data-additem]'))) { openAddChooser('ml'); return; }
       if ((b = t.closest('[data-snap]'))) { openSnapshot(b.dataset.snap); return; }
     });
     $('#view-mother').addEventListener('click', ev => {
       const t = ev.target; let b;
+      if (handleSelectClick(ev, 'mm')) return;
+      if (t.closest('.ico') && !sel) { const row = t.closest('.mlitem'); const it = row && findItem(row.dataset.id); if (it && it.photo) { openPeek(it); ev.preventDefault(); return; } }
       if ((b = t.closest('[data-recv]'))) { const it = state.mm.items.find(i => i.id === b.dataset.recv); if (it) markRepaid(it); return; }
       if ((b = t.closest('[data-unrecv]'))) { const it = state.mm.items.find(i => i.id === b.dataset.unrecv); if (it) markOwed(it); return; }
       if ((b = t.closest('[data-mlitem]'))) { const it = state.mm.items.find(i => i.id === b.dataset.mlitem); if (it) openMLSheet(it, 'mm'); return; }
-      if ((b = t.closest('[data-additem]'))) { openMLSheet(null, 'mm'); return; }
+      if ((b = t.closest('[data-additem]'))) { openAddChooser('mm'); return; }
     });
     const mmCopy = () => showTextDialog('Copy as text · คัดลอก', mmCurrentText());
     $('#mm-copy').addEventListener('click', mmCopy);
@@ -1432,11 +1676,27 @@
     $('#ml-total').addEventListener('click', () => openHistory('total'));
     $('#ml-pending-col').addEventListener('click', openPending);
     $('#pend-close').addEventListener('click', closePending);
-    $('#pend-add').addEventListener('click', () => { pendReturn = true; hideSheetEl($('#pendsheet')); openMLSheet(null, 'ml'); });
+    $('#pend-add').addEventListener('click', () => { hideSheetEl($('#pendsheet')); openAddChooser('ml', true); });
     $('#pend-history').addEventListener('click', () => { closePending(); setTimeout(() => openHistory('pending'), 200); });
     $('#pendsheet').addEventListener('click', ev => { const r = ev.target.closest('[data-pid]'); if (!r) return; const it = state.ml.items.find(i => i.id === r.dataset.pid); if (it) pendOpenEntry(it); else renderPending(); });
     $('#ml-history').addEventListener('click', () => openHistory('total'));
     $('#ml-delete-top').addEventListener('click', deleteMLItem);
+    $('#add-cancel').addEventListener('click', closeAddChooser);
+    $('#add-manual').addEventListener('click', addManual);
+    $('#add-scan').addEventListener('click', addScanPick);
+    $('#scan-file').addEventListener('change', ev => {
+      const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
+      if (f) fillFromReceipt(f, true).catch(e => dialog({ title: 'Scan failed', msg: String(e && e.message || e) }));
+    });
+    $('#ml-photo-scan').addEventListener('click', () => {
+      if (!mlform || !mlform.photo) { toast('Attach a photo first'); return; }
+      runOcrIntoForm(mlform.photo);
+    });
+    $('#sel-cancel').addEventListener('click', endSelect);
+    $('#sel-recv').addEventListener('click', () => bulkReceiveOrBack().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
+    $('#sel-move').addEventListener('click', () => bulkMove().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
+    $('#sel-del').addEventListener('click', () => bulkDelete().catch(e => dialog({ title: 'Error', msg: String(e && e.message || e) })));
+    $('#sel-copy').addEventListener('click', bulkCopy);
   }
 
   // ---------- custom categories ----------
@@ -1791,7 +2051,7 @@
     if (form) closeSheet(); if (mlform) closeMLSheet(); if (acform) closeAcctSheet(); closePeek(); if (!$('#viewer').hidden) closeViewer();
     $('#dlg').hidden = true;
     driveEpoch++; clearTimeout(driveTimer); if (driveCfg && driveBusy) driveDirty = true; driveCfg = null;
-    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle(); if (!$('#pendsheet').hidden) closePending();
+    hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle(); if (!$('#pendsheet').hidden) closePending(); if (!$('#addsheet').hidden) closeAddChooser(); if (sel) endSelect();
     currentDEK = null; DB.setKey(null);
     stamps = null; stampPending.clear(); state.entries = []; state.ml = { bank: 0, bankUpdated: null, accounts: [], groups: [], items: [], snaps: [] }; state.mm = { items: [] };
     thumbURLs.forEach(v => revokeLater(v.url)); thumbURLs.clear();
@@ -2305,7 +2565,7 @@
   // ---------- events ----------
   function bind() {
     $('#tabbar').addEventListener('click', ev => { const t = ev.target.closest('.tab'); if (t) setView(t.dataset.view); });
-    $('#fab').addEventListener('click', () => openMLSheet(null, state.view === 'mother' ? 'mm' : 'ml'));
+    $('#fab').addEventListener('click', () => openAddChooser(state.view === 'mother' ? 'mm' : 'ml'));
     $('#btn-search-toggle').addEventListener('click', () => {
       const w = $('#searchwrap'); w.hidden = !w.hidden;
       if (!w.hidden) $('#search').focus(); else if (state.filter.query) { state.filter.query = ''; $('#search').value = ''; renderHome(); }
@@ -2325,7 +2585,7 @@
     $('#catlist').addEventListener('click', ev => { const r = ev.target.closest('[data-cat]'); if (!r) return; state.filter = { month: state.sumMonth, category: r.dataset.cat, query: '' }; setView('moneyleft'); });
     // sheet
     $('#sheet-cancel').addEventListener('click', closeSheet);
-    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else if (!$('#pendsheet').hidden) closePending(); else closeSheet(); });
+    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else if (!$('#pendsheet').hidden) closePending(); else if (!$('#addsheet').hidden) closeAddChooser(); else closeSheet(); });
     $('#sheet-save').addEventListener('click', saveForm);
     $('#form').addEventListener('submit', ev => { ev.preventDefault(); saveForm(); });
     $('#f-amount').addEventListener('input', ev => {
@@ -2444,6 +2704,6 @@
   }
 
   // exposed for automated tests only
-  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, openSettle, openPending, get settle() { return settle; }, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
+  window.__app = { syncLink, get linkOff() { return linkOff; }, get salary() { return salaryCfg; }, get salaryItem() { return salaryItem(); }, setNow: ts => { clockNow = ts || null; }, setSalary: async f => { salaryCfg = L.normSalary(Object.assign({}, salaryCfg, f || {}), now()); await saveSalaryCfg(salaryCfg); render(); }, get hist() { return hist; }, openHistory, get driveCfg() { return driveCfg; }, runDriveBackup, get lastExport() { return lastExport; }, exportReport, openSettle, openPending, openAddChooser, startSelect, endSelect, get sel() { return sel; }, fillFromReceipt, runOcrIntoForm, get settle() { return settle; }, state, processPhoto, parseBackup, buildBackup, importBackup, render, mlCurrentText, lockNow, DB: () => DB, get stamps() { return stamps; }, reconcileStamps };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
