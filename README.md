@@ -136,3 +136,8 @@ The 💰 Salary and 🔗 Money Mother linked entries can’t be included (they h
 **Add an entry** with ＋ and choose:
 - **Enter manually · กรอกเอง** — the usual form
 - **Scan receipt · สแกนใบเสร็จ** — pick a photo of a receipt or bank slip. Amount and date are read **on this phone** with Tesseract (English + Thai), nothing is uploaded. The name is left empty for you to type. The photo stays attached. If reading fails, a toast says so and you can type the amount yourself. You can also tap **Scan · อ่านยอด** on a photo already attached to an entry.
+
+## Choose where Received money goes (v1.8.8)
+Marking an entry (or several selected entries) **Received + add to bank**, or switching an entry to Received in its edit sheet, asks **which account** the money goes into. The picker lists every Main Money account with its icon, name and balance, including 💵 **Cash** accounts. If there is no Cash account yet, a **Cash · เงินสด** choice appears and creates one. With only one account and a Cash account already present, the picker is skipped.
+
+The entry remembers the account it was added to, so **Undo**, **Back to pending + subtract**, and **Move + subtract** take the money back out of that same account (entries received before 1.8.8 are treated as added to the first Bank account, as before). History notes the account, e.g. `Received ฿3,000 (2 entries) → Salary Account`.

@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.7';
+  const APP_VERSION = '1.8.8';
 
   const state = {
     entries: [],
@@ -620,10 +620,59 @@
   }
   async function saveAccounts() { syncBank(); await DB.setKV('mlAccounts', state.ml.accounts); }
   function primaryAccount() { const ac = state.ml.accounts; return ac.find(x => x.type === 'bank') || ac[0]; }
-  // "add to bank" when an entry is received goes to the first Bank account
-  async function mlAdjustPrimary(delta, ts) {
-    const p = primaryAccount(); if (!p) return;
-    p.balance += delta; p.updated = ts || Date.now(); await saveAccounts();
+  // v1.8.8: "add to bank" when an entry is received can go to any account he picks. The entry remembers it (addedToBankAcctId),
+  // so undo / "back to pending" / move subtract from the same account. Entries from before 1.8.8 have no id: they went to the first Bank account.
+  async function mlAdjustAccount(acct, delta, ts) {
+    if (!acct || !delta) return;
+    acct.balance += delta; acct.updated = ts || Date.now(); await saveAccounts();
+  }
+  async function mlAdjustPrimary(delta, ts) { return mlAdjustAccount(primaryAccount(), delta, ts); }
+  function creditedAccount(it) { return (it && it.addedToBankAcctId && state.ml.accounts.find(a => a.id === it.addedToBankAcctId)) || primaryAccount(); }
+  function acctLabel(a) { return a ? a.name : 'the bank'; }
+  // deltas: Map(accountId -> delta). Applies them together with one save so history logs one row per account.
+  async function mlAdjustMany(deltas, ts) {
+    let any = false;
+    for (const [id, d] of deltas) { const a = state.ml.accounts.find(x => x.id === id); if (a && d) { a.balance += d; a.updated = ts || Date.now(); any = true; } }
+    if (any) await saveAccounts();
+  }
+  function reversalsOf(items, sign) { // sign -1 = take back what was added
+    const m = new Map();
+    for (const it of items) { if (!it.addedToBank) continue; const a = creditedAccount(it); if (!a) continue; m.set(a.id, (m.get(a.id) || 0) + sign * it.amount); }
+    return m;
+  }
+  function reversalNames(items) { const s = []; for (const it of items) if (it.addedToBank) { const n = acctLabel(creditedAccount(it)); if (!s.includes(n)) s.push(n); } return s.join(', ') || 'bank'; }
+  const hasCashAccount = () => state.ml.accounts.some(a => a.type === 'cash');
+  // "Or cash": if he has no Cash account yet, the picker offers one; choosing it creates a 💵 Cash account (balance 0, then credited).
+  async function ensureCashAccount() {
+    const c = state.ml.accounts.find(a => a.type === 'cash'); if (c) return c;
+    const now = Date.now();
+    const a = { id: 'acc-' + L.uid(), name: 'Cash', type: 'cash', balance: 0, updated: now, order: state.ml.accounts.length ? Math.max(...state.ml.accounts.map(x => x.order || 0)) + 1 : 0, created: now };
+    state.ml.accounts.push(a); await saveAccounts();
+    return a;
+  }
+  function acctPickBox() {
+    const box = document.createElement('div'); box.className = 'acctpick';
+    box.innerHTML = state.ml.accounts.map(x => `<button type="button" class="acctpick-row" data-acctpick="${esc(x.id)}"><span class="ap-ico">${ACCT_ICON[x.type] || '🏦'}</span><span class="ap-t"><b>${esc(x.name)}</b><small>${esc(acctTypeLabel(x.type))}</small></span><span class="ap-bal">${mlm(x.balance)}</span></button>`).join('')
+      + (hasCashAccount() ? '' : `<button type="button" class="acctpick-row newcash" data-acctpick="__newcash"><span class="ap-ico">💵</span><span class="ap-t"><b>Cash · เงินสด</b><small>Cash · adds a Cash account</small></span><span class="ap-bal">${mlm(0)}</span></button>`);
+    return box;
+  }
+  // Which account receives the money? One account and Cash already exists: that one, no extra question. Otherwise a picker listing every account (+ Cash). null = cancelled.
+  function pickReceiveAccount(amount, opts) {
+    const ac = state.ml.accounts || [];
+    if (ac.length <= 1 && hasCashAccount()) return Promise.resolve(ac[0] || null);
+    if (!ac.length) return Promise.resolve(null);
+    opts = opts || {};
+    const box = acctPickBox();
+    return new Promise(resolve => {
+      let done = false;
+      box.addEventListener('click', async ev => {
+        const b = ev.target.closest('[data-acctpick]'); if (!b || done) return; done = true; $('#dlg').hidden = true; haptic();
+        if (b.dataset.acctpick === '__newcash') { try { resolve(await ensureCashAccount()); } catch (e) { toast('Couldn’t add the Cash account'); resolve(null); } return; }
+        resolve(ac.find(x => x.id === b.dataset.acctpick) || null);
+      });
+      dialog({ title: opts.title || 'Receive into which account?', msg: opts.msg || `Add ${mlm(amount)} to the account that received it.`, extra: box, buttons: [{ label: 'Cancel', value: null }] })
+        .then(() => { if (!done) { done = true; resolve(null); } });
+    });
   }
   const ACCT_ICON = { bank: '🏦', cash: '💵' };
   function acctTypeLabel(t) { return t === 'cash' ? 'Cash' : 'Bank'; }
@@ -726,40 +775,49 @@
     const bankable = !mm && toReceived;
     const unbank = !mm && !toReceived && items.some(i => i.addedToBank);
     const buttons = [];
-    if (bankable) buttons.push({ label: `Received + add ${mlm(sum)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' });
-    else if (unbank) buttons.push({ label: `Pending + subtract ${mlm(items.filter(i => i.addedToBank).reduce((a, i) => a + i.amount, 0))} from bank`, value: 'bank', bold: true }, { label: mm ? 'Back to owed' : 'Back to pending', value: 'only' });
+    const many = state.ml.accounts.length > 1 || !hasCashAccount();
+    if (bankable) buttons.push({ label: many ? `Received + add ${mlm(sum)} to an account…` : `Received + add ${mlm(sum)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' });
+    else if (unbank) buttons.push({ label: `Pending + subtract ${mlm(items.filter(i => i.addedToBank).reduce((a, i) => a + i.amount, 0))} from ${reversalNames(items)}`, value: 'bank', bold: true }, { label: mm ? 'Back to owed' : 'Back to pending', value: 'only' });
     else buttons.push({ label: mm ? (toReceived ? 'Repaid' : 'Back to owed') : (toReceived ? 'Received' : 'Back to pending'), value: 'only', bold: true });
     buttons.push({ label: 'Cancel', value: null });
     const a = await dialog({ title, msg: `${entriesWord(n)} · ${mlm(sum)}`, buttons, stack: true });
     if (!a) return;
     const bank = a === 'bank';
+    let acct = null, deltas = new Map();
+    if (bank && toReceived) { acct = await pickReceiveAccount(sum); if (!acct) return; deltas.set(acct.id, sum); }
+    else if (bank) deltas = reversalsOf(items, -1);
+    const where = acct ? acct.name : bank ? reversalNames(items) : '';
     const before = items.map(i => Object.assign({}, i));
-    const upd = items.map(i => Object.assign({}, i, {
-      status: toReceived ? 'received' : 'pending',
-      receivedAt: toReceived ? ts : null,
-      addedToBank: toReceived && bank,
-      updated: ts,
-      settleBatch: 'bulk-' + ts.toString(36)
-    }));
-    const bankDelta = bank ? (toReceived ? sum : -items.filter(i => i.addedToBank).reduce((a, i) => a + i.amount, 0)) : 0;
-    const label = (toReceived ? (mm ? 'Mom returned ' : 'Received ') : (mm ? 'Back to owed ' : 'Back to pending ')) + mlm(sum) + ' (' + entriesWord(n) + ')' + (bank && toReceived ? ' (added to bank)' : bank ? ' (taken from bank)' : '');
+    const upd = items.map(i => {
+      const x = Object.assign({}, i, {
+        status: toReceived ? 'received' : 'pending',
+        receivedAt: toReceived ? ts : null,
+        addedToBank: toReceived && bank,
+        updated: ts,
+        settleBatch: 'bulk-' + ts.toString(36)
+      });
+      if (toReceived && bank && acct) x.addedToBankAcctId = acct.id; else if (!toReceived) delete x.addedToBankAcctId;
+      return x;
+    });
+    const label = (toReceived ? (mm ? 'Mom returned ' : 'Received ') : (mm ? 'Back to owed ' : 'Back to pending ')) + mlm(sum) + ' (' + entriesWord(n) + ')' + (bank && toReceived ? ' → ' + where : bank ? ' (taken from ' + where + ')' : '');
     try {
       cause(label);
-      if (bankDelta) await mlAdjustPrimary(bankDelta, ts);
+      if (bank) await mlAdjustMany(deltas, ts);
       if (mm) await DB.putMMs(upd); else await DB.putMLs(upd);
     } catch (e) { await dialog({ title: 'Couldn’t save', msg: String(e && e.message || e) }); return; }
     const list = bookItems(mm ? 'mm' : 'ml');
     for (const x of upd) { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; dropThumb(x.id); }
     endSelect(); haptic(); render(); requestPersist();
-    toast('Marked ' + entriesWord(n) + ' ' + verb + ' · ' + mlm(sum), { label: 'Undo', run: () => undoBulkMark(before, bankDelta, mm, sum) });
+    toast('Marked ' + entriesWord(n) + ' ' + verb + ' · ' + mlm(sum) + (where ? (toReceived ? ' → ' + where : ' · from ' + where) : ''), { label: 'Undo', run: () => undoBulkMark(before, deltas, mm, sum, where) });
   }
-  async function undoBulkMark(before, bankDelta, mm, sum) {
+  async function undoBulkMark(before, deltas, mm, sum, where) {
     const back = before.map(b => Object.assign({}, b, { updated: Date.now() }));
-    if (bankDelta) await mlAdjustPrimary(-bankDelta, Date.now());
+    cause('Undo: ' + mlm(sum) + (where ? ' (' + where + ')' : ''));
+    if (deltas && deltas.size) { const rev = new Map(); for (const [id, d] of deltas) rev.set(id, -d); await mlAdjustMany(rev, Date.now()); }
     if (mm) await DB.putMMs(back); else await DB.putMLs(back);
     const list = bookItems(mm ? 'mm' : 'ml');
     for (const x of back) { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; dropThumb(x.id); }
-    cause('Undo: ' + mlm(sum)); haptic(); render(); toast('Undone · ' + entriesWord(back.length));
+    haptic(); render(); toast('Undone · ' + entriesWord(back.length));
   }
 
   async function bulkDelete() {
@@ -779,7 +837,7 @@
     const bankSum = banked.reduce((a, i) => a + i.amount, 0);
     const toName = to === 'mm' ? 'Money Mother' : 'Main Money';
     const buttons = [{ label: 'Move to ' + toName, value: 'move', bold: !banked.length }];
-    if (banked.length) buttons.unshift({ label: `Move + subtract ${mlm(bankSum)} from bank`, value: 'move-sub', bold: true });
+    if (banked.length) buttons.unshift({ label: `Move + subtract ${mlm(bankSum)} from ${reversalNames(banked)}`, value: 'move-sub', bold: true });
     buttons.push({ label: 'Cancel', value: null });
     const a = await dialog({ title: 'Move ' + entriesWord(items.length) + ' to ' + toName + '?', msg: items.map(i => i.name + ' · ' + mlm(i.amount)).join('\n') + '\n\nPhotos, date, note and amount are kept. Status there: ' + (to === 'mm' ? 'Owed' : 'Pending') + '.', buttons, stack: true });
     if (!a) return;
@@ -797,7 +855,7 @@
     });
     cause('Moved ' + entriesWord(items.length) + (to === 'mm' ? ' to Money Mother' : ' to Main Money'));
     try {
-      if (a === 'move-sub' && bankSum) await mlAdjustPrimary(-bankSum, ts);
+      if (a === 'move-sub' && bankSum) await mlAdjustMany(reversalsOf(banked, -1), ts);
       if (to === 'mm') await DB.putMMs(moved); else await DB.putMLs(moved);
       for (const x of moved) dest.push(x);
       for (const it of items) await deleteBookItem(from, it.id);
@@ -893,7 +951,7 @@
     if (isLinked(it) && book !== 'mm' && !rec) return linkedItemHTML(it);
     const url = thumbURL(it); const mm = book === 'mm';
     const ico = url ? `<div class="ico"><img src="${url}" alt="" loading="lazy" draggable="false"><span class="badge">📷</span></div>` : '';
-    const sub = rec ? [it.receivedAt ? (mm ? 'repaid ' : 'received ') + esc(fmtStamp(it.receivedAt)) : null, it.addedToBank ? 'added to bank' : null, mm && it.date ? 'spent ' + esc(fmtDate(it.date)) : null].filter(Boolean).join(' · ')
+    const sub = rec ? [it.receivedAt ? (mm ? 'repaid ' : 'received ') + esc(fmtStamp(it.receivedAt)) : null, it.addedToBank ? 'added to ' + acctLabel(creditedAccount(it)) : null, mm && it.date ? 'spent ' + esc(fmtDate(it.date)) : null].filter(Boolean).join(' · ')
       : [it.date ? esc(fmtDate(it.date)) : null, it.note ? esc(it.note.split('\n')[0]) : null, it.photo ? '📷' + (photoCount(it) > 1 ? ' ' + photoCount(it) : '') : null].filter(Boolean).join(' · ');
     const onSel = !!(sel && sel.ids.has(it.id));
     return `<div class="mlitem ${rec ? 'rec' : ''}${onSel ? ' selon' : ''}" data-id="${esc(it.id)}" data-peek="${it.photo ? esc(it.id) : ''}">${selckHTML(it)}
@@ -1280,27 +1338,33 @@
   async function markReceived(it) {
     if (isSalary(it)) { await salaryCantMsg('marked received'); return; }
     if (isLinked(it)) { await linkCantMsg('marked received'); return; }
-    const a = await dialog({ title: 'Mark as received? · ได้รับแล้ว', msg: `${it.name} · ${mlm(it.amount)}\n\nAdd it to ${primaryAccount().name} so the total stays the same?`,
-      buttons: [{ label: `Received + add ${mlm(it.amount)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' }, { label: 'Cancel', value: null }] });
+    const many = state.ml.accounts.length > 1 || !hasCashAccount();
+    const a = await dialog({ title: 'Mark as received? · ได้รับแล้ว', msg: `${it.name} · ${mlm(it.amount)}\n\n` + (many ? 'Add it to an account so the total stays the same? You’ll choose which account next.' : `Add it to ${primaryAccount().name} so the total stays the same?`),
+      buttons: [{ label: many ? `Received + add ${mlm(it.amount)} to an account…` : `Received + add ${mlm(it.amount)} to bank`, value: 'bank', bold: true }, { label: 'Received only', value: 'only' }, { label: 'Cancel', value: null }] });
     if (!a) return;
+    let acct = null;
+    if (a === 'bank') { acct = await pickReceiveAccount(it.amount); if (!acct) return; }
     const now = Date.now();
     const upd = Object.assign({}, it, { status: 'received', receivedAt: now, addedToBank: a === 'bank', updated: now });
-    cause(a === 'bank' ? `Received: ${it.name} (added to bank)` : `Received: ${it.name}`);
-    if (a === 'bank') await mlAdjustPrimary(it.amount, now);
+    if (acct) upd.addedToBankAcctId = acct.id; else delete upd.addedToBankAcctId;
+    cause(acct ? `Received: ${it.name} (added to ${acct.name})` : `Received: ${it.name}`);
+    if (acct) await mlAdjustAccount(acct, it.amount, now);
     await mlPutItem(upd); haptic();
-    toast(a === 'bank' ? 'Received · added to bank' : 'Marked received'); render();
+    toast(acct ? `Received · added to ${acct.name}` : 'Marked received'); render();
   }
   async function markPending(it) {
     const btns = [];
-    if (it.addedToBank) btns.push({ label: `Pending + subtract ${mlm(it.amount)} from bank`, value: 'bank', bold: true });
+    if (it.addedToBank) btns.push({ label: `Pending + subtract ${mlm(it.amount)} from ${acctLabel(creditedAccount(it))}`, value: 'bank', bold: true });
     btns.push({ label: 'Back to pending', value: 'only', bold: !it.addedToBank }, { label: 'Cancel', value: null });
     const a = await dialog({ title: 'Move back to pending?', msg: `${it.name} · ${mlm(it.amount)}`, buttons: btns, stack: true });
     if (!a) return;
     const now = Date.now();
-    cause(a === 'bank' ? `Back to pending: ${it.name} (taken from bank)` : `Back to pending: ${it.name}`);
-    if (a === 'bank') await mlAdjustPrimary(-it.amount, now);
-    await mlPutItem(Object.assign({}, it, { status: 'pending', receivedAt: null, addedToBank: false, updated: now }));
-    toast('Moved to pending'); render();
+    const from = a === 'bank' ? creditedAccount(it) : null;
+    cause(from ? `Back to pending: ${it.name} (taken from ${from.name})` : `Back to pending: ${it.name}`);
+    if (from) await mlAdjustAccount(from, -it.amount, now);
+    const back = Object.assign({}, it, { status: 'pending', receivedAt: null, addedToBank: false, updated: now }); delete back.addedToBankAcctId;
+    await mlPutItem(back);
+    toast(from ? `Moved to pending · taken from ${from.name}` : 'Moved to pending'); render();
   }
   function mlCurrentText(ts) { return L.mlText(state.ml.accounts, state.ml.items, ts == null ? Date.now() : ts); }
   async function copyText(text) {
@@ -1439,12 +1503,18 @@
       // keep the bank consistent when status changes inside the sheet
       if (book === 'mm') { /* Money Mother never touches bank accounts */ }
       else if (it.status === 'received' && !wasRec) {
-        const add = await confirmDlg('Add to bank balance?', `${name} · ${mlm(amount)} received.\nAdd it to ${primaryAccount().name} so the total stays the same?`, 'Add to bank');
-        if (add) { cause(`Received: ${name} (added to bank)`); await mlAdjustPrimary(amount, ts); it.addedToBank = true; }
+        const many = state.ml.accounts.length > 1 || !hasCashAccount();
+        const add = await confirmDlg('Add to bank balance?', `${name} · ${mlm(amount)} received.\nAdd it to ${many ? 'an account' : primaryAccount().name} so the total stays the same?` + (many ? ' You’ll choose which account next.' : ''), 'Add to bank');
+        if (add) {
+          const acct = await pickReceiveAccount(amount);
+          if (!acct) return; // picker cancelled: leave the sheet open, nothing saved
+          cause(`Received: ${name} (added to ${acct.name})`); await mlAdjustAccount(acct, amount, ts); it.addedToBank = true; it.addedToBankAcctId = acct.id;
+        }
       } else if (wasRec && it.status !== 'received' && prev.addedToBank) {
-        const sub = await confirmDlg('Subtract from bank?', `${name} was added to the bank when received. Subtract ${mlm(prev.amount)} again?`, 'Subtract');
-        if (sub) { cause(`Back to pending: ${name} (taken from bank)`); await mlAdjustPrimary(-prev.amount, ts); }
-        it.addedToBank = false;
+        const from = creditedAccount(prev);
+        const sub = await confirmDlg('Subtract from bank?', `${name} was added to ${acctLabel(from)} when received. Subtract ${mlm(prev.amount)} from ${acctLabel(from)} again?`, 'Subtract');
+        if (sub) { cause(`Back to pending: ${name} (taken from ${acctLabel(from)})`); await mlAdjustAccount(from, -prev.amount, ts); }
+        it.addedToBank = false; delete it.addedToBankAcctId;
       }
       if (!histCause || Date.now() - histCause.at > 1000) cause(it.status === 'received' && !wasRec ? `Received: ${name}` : wasRec && it.status !== 'received' ? `Back to pending: ${name}` : (prev ? `Edited: ${name}` : `Added: ${name}`));
       await putBookItem(book, it);
@@ -1811,6 +1881,7 @@
       const it = { id: String(r.id || ''), groupId: r.groupId == null ? null : String(r.groupId), name: String(r.name || '').trim(), amount: Number(r.amount), date: /^\d{4}-\d\d-\d\d$/.test(r.date || '') ? r.date : '', tag: String(r.tag || ''), note: String(r.note || ''),
         status: r.status === 'received' ? 'received' : 'pending', receivedAt: Number(r.receivedAt) || null, addedToBank: !!r.addedToBank,
         order: Number(r.order) || 0, created: Number(r.created) || Date.now(), updated: Number(r.updated) || Number(r.created) || Date.now(), photo: null, thumb: null, morePhotos: [] };
+      if (r.addedToBank && r.addedToBankAcctId) it.addedToBankAcctId = String(r.addedToBankAcctId); // v1.8.8 (only when set: an undefined key would fail encryption verification)
       if (r.link === 'mm') it.link = 'mm'; // v1.8.1 linked entry (amount may be 0; recomputed after restore)
       if (r.link === 'salary') { it.link = 'salary'; it.on = r.on !== false; if (r.salaryMonth) it.salaryMonth = String(r.salaryMonth); if (r.salaryDay) it.salaryDay = parseInt(r.salaryDay, 10) || 1; } // v1.8.3
       if (!it.id || !it.name || !Number.isInteger(it.amount) || it.amount < 0 || (it.amount === 0 && !it.link)) { bad++; continue; }
@@ -2516,9 +2587,9 @@
     const pics = photoCount(it);
     const toName = to === 'mm' ? 'Money Mother · เงินแม่' : 'Main Money · เงินหลัก';
     const st = to === 'mm' ? 'Owed · แม่ค้าง' : 'Pending · รอรับ';
-    const bankNote = from === 'ml' && it.status === 'received' && it.addedToBank ? `\n\nIt was added to ${primaryAccount() ? primaryAccount().name : 'the bank'} when received.` : '';
+    const bankNote = from === 'ml' && it.status === 'received' && it.addedToBank ? `\n\nIt was added to ${acctLabel(creditedAccount(it))} when received.` : '';
     const buttons = [{ label: `Move to ${to === 'mm' ? 'Money Mother' : 'Main Money'}`, value: 'move', bold: true }];
-    if (bankNote) buttons.unshift({ label: `Move + subtract ${mlm(it.amount)} from bank`, value: 'move-sub', bold: true }), buttons[1].bold = false;
+    if (bankNote) buttons.unshift({ label: `Move + subtract ${mlm(it.amount)} from ${acctLabel(creditedAccount(it))}`, value: 'move-sub', bold: true }), buttons[1].bold = false;
     buttons.push({ label: 'Cancel', value: null });
     const a = await dialog({ title: `Move to ${toName}?`, msg: `${it.name} · ${mlm(it.amount)}${it.date ? ' · ' + fmtDate(it.date) : ''}\nPhotos (${pics}), date, note and amount are kept. Status there: ${st}.${from === 'ml' ? '' : '\nMain Money entries don’t belong to an account, so no balance changes.'}${bankNote}`, buttons, stack: true });
     if (!a) return;
@@ -2531,7 +2602,7 @@
     if (to === 'mm' && !moved.date) moved.date = L.dayKey(it.created || now); // Mom items show the spend date
     if (to === 'mm') moved.tag = ''; // tags are a Main Money thing
     cause(to === 'mm' ? `Moved to Money Mother: ${it.name}` : `Moved from Money Mother: ${it.name}`);
-    if (a === 'move-sub') await mlAdjustPrimary(-it.amount, now);
+    if (a === 'move-sub') await mlAdjustAccount(creditedAccount(it), -it.amount, now);
     await putBookItem(to, moved);          // write the new copy first: never lose the item if something stops halfway
     await deleteBookItem(from, it.id);
     closeMLSheet(); haptic(); toast(to === 'mm' ? 'Moved to Money Mother' : 'Moved to Main Money'); requestPersist();
