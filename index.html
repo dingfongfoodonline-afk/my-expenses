@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.8">
+<meta name="app-version" content="1.8.9">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -139,8 +139,8 @@
       <h2>Money you paid for Mom</h2>
       <p>Log what you spent for your mother. Tick an item when she pays you back. These totals are separate from Main Money.</p>
     </div>
-    <div class="group-h" id="mm-rec-h" hidden>Repaid · คืนแล้ว</div>
-    <div class="items" id="mm-received" hidden></div>
+    <div class="group-h mmrec-h" id="mm-rec-h" hidden><span class="mmrec-l">Repaid · คืนแล้ว <small id="mm-rec-sum"></small></span><button type="button" class="mmreset" id="mm-rec-reset" aria-label="Reset repaid entries"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>Reset</button></div>
+    <div class="mmmonths" id="mm-received" hidden></div>
   </section>
 
   <!-- SUMMARY -->
