@@ -146,3 +146,10 @@ The entry remembers the account it was added to, so **Undo**, **Back to pending 
 - **Repaid adds the money to an account.** Ticking a Mom entry Repaid, using multi-select Repaid, switching it to Repaid in its edit sheet, or **Mom returned · แม่คืนเงิน** (all or chosen entries) now asks **Repaid + add ฿X to an account…** or **Repaid only (don't change balance)**. The account picker lists every bank account plus 💵 Cash (it creates a Cash account if there isn't one yet). The chosen balance goes up, with its Updated time and a Balance history row. The Mom entry remembers the account (`addedToBank` + `addedToBankAcctId`, kept in backups), so **Undo**, **Back to owed + subtract** and **Move + subtract** take the money out of that same account. The linked Main Money entry still equals what Mom owes.
 - **Reset** on the Repaid section clears every repaid Mom entry after a confirmation (shows how many and the total). Owed entries and bank/cash balances are not touched. Undo is offered.
 - Repaid entries are grouped into **collapsible months** (by repaid date, newest first; e.g. "December 2026 · ธ.ค. 2569 — ฿3,500 · 3 entries"), collapsed by default. Tap a month to open it.
+
+## What if purchase planner (v1.8.10)
+Open **What if** in the bottom bar, or **What if · ถ้าซื้อ…** on Main Money. Add as many planned purchases as you like, each with a name, amount, optional date and optional note. Switch entries on or off to compare scenarios, reorder them under **My order**, or sort **By date** to see the running money left.
+
+Money left starts from your current **Bank + Cash** by default. Switch to **Total** to also include Pending (salary when on, and Money Mother). A negative result is shown in red with the shortage.
+
+This is a separate plan: it never changes real balances, entries, Money Mother or history. It is saved in IndexedDB (encrypted when the lock is on) and included in backups and restore. Restoring an older backup that has no planner keeps the current plan.

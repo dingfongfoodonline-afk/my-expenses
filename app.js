@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.9';
+  const APP_VERSION = '1.8.10';
 
   const state = {
     entries: [],
@@ -222,6 +222,7 @@
     if (!hadPending) stampPending.delete('ml');
     state.ml = { bank: 0, bankUpdated: null, accounts, groups: [], items, snaps: mlSnaps || [] }; syncBank();
     state.mm = { items: (await DB.allMM()) || [] };
+    wi = normWhatIf(await DB.getKV('whatif', null));
     const st = await DB.getStamps(); stamps = (st && typeof st === 'object') ? Object.assign({}, st) : {};
     const hk = await DB.getKV('history', null);
     linkOff = !!(await DB.getKV('mmLinkOff', false));
@@ -384,6 +385,7 @@
     else if (state.view === 'summary') renderSummary();
     else if (state.view === 'moneyleft') renderMoneyLeft();
     else if (state.view === 'mother') renderMother();
+    else if (state.view === 'whatif') renderWhatIf();
     else renderSettings();
     renderSelectBar();
   }
@@ -1915,6 +1917,197 @@
     const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     return new Blob([arr], { type: m[1] || 'image/jpeg' });
   }
+  // ---------- v1.8.10 What if · ถ้าซื้อ… : a sandbox purchase planner ----------
+  // Stored on its own in kv 'whatif' (encrypted like other data). It only READS real balances; it never changes
+  // accounts, entries, Money Mother, history or update stamps.
+  let wi = { items: [] }, wiForm = null, wiQueue = Promise.resolve(), wiBusy = false;
+  function wiValidDate(d) {
+    if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+    const [y, m, dd] = d.split('-').map(Number), t = new Date(y, m - 1, dd);
+    return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === dd;
+  }
+  function normWhatIf(raw) {
+    const o = raw && typeof raw === 'object' ? raw : {}, out = { items: [] }, seen = new Set();
+    for (const r of Array.isArray(o.items) ? o.items : []) {
+      if (!r || typeof r !== 'object') continue;
+      const id = r.id == null ? '' : String(r.id), name = String(r.name == null ? '' : r.name).trim().slice(0, 80), amount = Number(r.amount);
+      if (!id || seen.has(id) || !name || !Number.isSafeInteger(amount) || amount <= 0) continue;
+      seen.add(id);
+      const it = { id, name, amount, on: r.on !== false }; // optional fields only when set: never undefined keys (encryption verification)
+      if (wiValidDate(r.date)) it.date = r.date;
+      const note = typeof r.note === 'string' ? r.note.trim().slice(0, 500) : '';
+      if (note) it.note = note;
+      out.items.push(it);
+    }
+    if (o.base === 'total') out.base = 'total';
+    if (o.sort === 'manual') out.sort = 'manual';
+    return out;
+  }
+  async function wiSave(next) {
+    const clean = normWhatIf(next), before = wi;
+    wi = clean; renderWhatIf();
+    const job = wiQueue.catch(() => {}).then(() => DB.setKV('whatif', clean));
+    wiQueue = job;
+    try { await job; return true; }
+    catch (e) {
+      if (wi === clean && DB.isUnlocked()) { wi = before; renderWhatIf(); }
+      toast('Couldn’t save the plan · บันทึกแผนไม่สำเร็จ: ' + (e && e.message || e));
+      return false;
+    }
+  }
+  function wiBase(p) {
+    p = p || wi;
+    const t = L.mlTotals(state.ml.accounts, state.ml.items);
+    return { t, base: p.base === 'total' ? t.total : t.bank };
+  }
+  function wiOrdered(p) {
+    p = p || wi;
+    const list = p.items.slice();
+    if (p.sort === 'manual') return list;
+    // dated purchases first (earliest date first), undated ones last in the order they were added
+    return list.map((it, i) => ({ it, i })).sort((a, b) => {
+      if (a.it.date && b.it.date) return a.it.date < b.it.date ? -1 : a.it.date > b.it.date ? 1 : a.i - b.i;
+      if (a.it.date) return -1; if (b.it.date) return 1;
+      return a.i - b.i;
+    }).map(x => x.it);
+  }
+  function wiSpent(items) { return items.reduce((a, i) => a + (i.on !== false ? i.amount : 0), 0); }
+  function renderWhatIf() {
+    if (state.view !== 'whatif') return;
+    const { t, base } = wiBase(), list = wiOrdered(), spent = wiSpent(list), left = base - spent;
+    const inc = list.filter(i => i.on).length, total = wi.base === 'total', manual = wi.sort === 'manual';
+    let running = base, shownUndated = false;
+    const rows = list.map((it, idx) => {
+      if (it.on) running -= it.amount;
+      let sep = '';
+      if (!manual && !it.date && !shownUndated && list.some(x => x.date)) { sep = '<div class="wisep">No date · ไม่ระบุวันที่</div>'; shownUndated = true; }
+      const sub = [it.date ? '📅 ' + esc(fmtDate(it.date)) : 'No date · ไม่ระบุวันที่', it.note ? esc(it.note.split('\n')[0]) : ''].filter(Boolean).join(' · ');
+      const moves = manual ? `<span class="wimove"><button type="button" data-wiup="${esc(it.id)}" aria-label="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button><button type="button" data-widown="${esc(it.id)}" aria-label="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button></span>` : '';
+      return `${sep}<div class="wiitem${it.on ? '' : ' off'}" data-wi="${esc(it.id)}">
+        <div class="wimain"><button type="button" class="wibody" data-wiedit="${esc(it.id)}"><span class="winame">${esc(it.name)}</span><span class="wisub">${sub}</span></button>
+        <span class="wiamt">${it.on ? '−' : ''}${money(it.amount, { auto: true })}</span>
+        <button type="button" class="switchrow wi-sw" role="switch" aria-checked="${it.on}" aria-label="Include ${esc(it.name)}" data-witoggle="${esc(it.id)}"><span class="sw" aria-hidden="true"><i></i></span></button></div>
+        <div class="wifoot"><span class="wirun${it.on && running < 0 ? ' neg' : ''}">${it.on ? `Left · เหลือ <b>${money(running, { auto: true })}</b>` : 'Not included · ไม่นับรวม'}</span>${moves}
+        <button type="button" class="widel" data-widel="${esc(it.id)}" aria-label="Delete ${esc(it.name)}">Delete · ลบ</button></div></div>`;
+    }).join('');
+    const label = total ? 'Main Money total' : 'bank + cash';
+    $('#wi-root').innerHTML = `
+      <div class="segmented wi-seg ${total ? 'income' : ''}" aria-label="Starting money"><button type="button" data-wibase="bank" class="${total ? '' : 'on'}">Bank + Cash · มีตอนนี้</button><button type="button" data-wibase="total" class="${total ? 'on' : ''}">Total · รวมรอรับ</button><span class="seg-thumb"></span></div>
+      <div class="wisum${left < 0 ? ' neg' : ''}" id="wi-sum" aria-live="polite">
+        <div class="ss-l">Money left · เงินคงเหลือ</div>
+        <div class="wi-left" id="wi-left">${money(left, { auto: true })}</div>
+        <div class="wi-line"><span>${total ? 'Starting total · ยอดรวม' : 'Bank + cash now · มีตอนนี้'}</span><b id="wi-base">${money(base, { auto: true })}</b></div>
+        <div class="wi-line"><span>Planned spending · ยอดที่จะซื้อ (${inc})</span><b id="wi-spent">${spent ? '−' : ''}${money(spent, { auto: true })}</b></div>
+        ${left < 0 ? `<div class="wiwarn" id="wi-warn">⚠️ Not enough · ไม่พอ ${money(-left, { auto: true })}</div>` : ''}
+      </div>
+      <p class="wibasenote" id="wi-basenote">Based on your current ${label}: ${money(base, { auto: true })}. ${total ? `Includes ${money(t.pending, { auto: true })} pending (salary when on, Money Mother).` : `Excludes ${money(t.pending, { auto: true })} pending.`}<br>🔒 Plan only · แผนจำลอง — real money doesn’t change</p>
+      <button type="button" class="wiadd" id="wi-add">＋ Add planned purchase · เพิ่มรายการที่จะซื้อ</button>
+      <div class="flabel wihead"><span>Planned · วางแผน (${list.length})</span>${list.length ? '<button type="button" class="linkbtn" id="wi-clear">Clear all · ล้างทั้งหมด</button>' : ''}</div>
+      ${list.length ? `<div class="wisort"><button type="button" data-wisort="date" class="${manual ? '' : 'on'}">By date · ตามวันที่</button><button type="button" data-wisort="manual" class="${manual ? 'on' : ''}">My order · เรียงเอง</button></div>
+      <div id="wi-list" class="wilist">${rows}</div>` : '<div class="items wiempty" id="wi-empty"><div>🛍️</div><b>Try a purchase before you buy</b><p>Add the things you’re thinking of buying and see how much money you’d have left.<br>เพิ่มสิ่งที่อยากซื้อ แล้วดูว่าจะเหลือเงินเท่าไหร่</p></div>'}`;
+  }
+  function openWhatIfForm(it) {
+    wiForm = { id: it ? it.id : null, on: it ? it.on : true };
+    $('#wi-sheet-title').textContent = it ? 'Edit plan · แก้ไข' : 'Planned purchase · รายการที่จะซื้อ';
+    $('#wi-name').value = it ? it.name : '';
+    $('#wi-amount').value = it ? String(it.amount / 100) : '';
+    $('#wi-date').value = it && it.date ? it.date : '';
+    $('#wi-note').value = it && it.note ? it.note : '';
+    $('#wi-f-del').hidden = !it;
+    $('#wi-fsym').textContent = state.settings.symbol;
+    $('#wi-err').hidden = true;
+    wiPreview(); showSheetEl($('#wisheet')); haptic();
+  }
+  function closeWhatIfForm() { wiForm = null; if (!$('#wisheet').hidden) hideSheetEl($('#wisheet')); }
+  function wiPreview() {
+    if (!wiForm) return;
+    $$('[data-wiform]').forEach(b => b.classList.toggle('on', (b.dataset.wiform === 'on') === wiForm.on));
+    $('#wi-form-seg').classList.toggle('income', !wiForm.on);
+    $('#wi-date-clear').hidden = !$('#wi-date').value;
+    const a = L.toCents($('#wi-amount').value), others = wi.items.filter(i => i.id !== wiForm.id);
+    const draft = Number.isSafeInteger(a) && a > 0 && wiForm.on ? a : 0;
+    const left = wiBase().base - wiSpent(others) - draft, el = $('#wi-preview');
+    el.classList.toggle('neg', left < 0);
+    el.innerHTML = `<span>Money left with this plan · เหลือถ้าซื้อ</span><b>${money(left, { auto: true })}</b>`;
+  }
+  async function saveWhatIfForm(another) {
+    if (!wiForm || wiBusy) return;
+    const show = m => { $('#wi-err').textContent = m; $('#wi-err').hidden = false; haptic(); };
+    const name = $('#wi-name').value.trim(), amount = L.toCents($('#wi-amount').value), date = $('#wi-date').value, note = $('#wi-note').value.trim();
+    if (!name) { show('Enter a name · ใส่ชื่อรายการ'); $('#wi-name').focus(); return; }
+    if (!Number.isSafeInteger(amount) || amount <= 0) { show('Enter an amount greater than 0 · ใส่จำนวนเงินมากกว่า 0'); $('#wi-amount').focus(); return; }
+    if (date && !wiValidDate(date)) { show('Enter a valid date · ใส่วันที่ให้ถูกต้อง'); return; }
+    const it = { id: wiForm.id || 'wi-' + L.uid(), name, amount, on: wiForm.on };
+    if (date) it.date = date;
+    if (note) it.note = note;
+    const items = wi.items.slice(), idx = items.findIndex(x => x.id === it.id);
+    if (idx >= 0) items[idx] = it; else items.push(it);
+    wiBusy = true;
+    let ok = false;
+    try { ok = await wiSave(Object.assign({}, wi, { items })); } finally { wiBusy = false; }
+    if (!ok) return;
+    haptic(); closeWhatIfForm();
+    if (another) openWhatIfForm(null); else toast('Plan saved · บันทึกแผนแล้ว');
+    requestPersist();
+  }
+  async function wiDelete(ids, closeSheetFirst) {
+    const gone = wi.items.map((it, index) => ({ it, index })).filter(x => ids.includes(x.it.id));
+    if (!gone.length) return;
+    if (!(await wiSave(Object.assign({}, wi, { items: wi.items.filter(i => !ids.includes(i.id)) })))) return;
+    if (closeSheetFirst) closeWhatIfForm();
+    haptic();
+    toast(gone.length === 1 ? 'Removed from plan · ลบออกจากแผนแล้ว' : 'Plan cleared · ล้างแผนแล้ว', { label: 'Undo', run: async () => {
+      if (!DB.isUnlocked()) return;
+      const items = wi.items.slice();
+      for (const g of gone) if (!items.some(x => x.id === g.it.id)) items.splice(Math.min(g.index, items.length), 0, g.it);
+      await wiSave(Object.assign({}, wi, { items }));
+    } });
+  }
+  async function wiMove(id, dir) {
+    const items = wi.items.slice(), i = items.findIndex(x => x.id === id), j = i + dir;
+    if (i < 0 || j < 0 || j >= items.length) return;
+    [items[i], items[j]] = [items[j], items[i]];
+    haptic(); await wiSave(Object.assign({}, wi, { items }));
+  }
+  async function applyWhatIf(parsed, replace) {
+    await wiQueue.catch(() => {});
+    if (!parsed.whatif) return; // older backup without a planner: keep the current plan
+    const inc = normWhatIf(parsed.whatif);
+    if (replace) { await DB.setKV('whatif', inc); return; }
+    const cur = normWhatIf(await DB.getKV('whatif', null)), items = cur.items.slice();
+    for (const it of inc.items) { const i = items.findIndex(x => x.id === it.id); if (i >= 0) items[i] = it; else items.push(it); }
+    const next = cur.items.length ? Object.assign({}, cur, { items }) : Object.assign({}, inc, { items });
+    await DB.setKV('whatif', next);
+  }
+  function bindWhatIf() {
+    const v = $('#view-whatif');
+    v.addEventListener('click', async ev => {
+      const t = ev.target; let b;
+      if (t.closest('#wi-add')) return openWhatIfForm(null);
+      if ((b = t.closest('[data-wibase]'))) { const n = Object.assign({}, wi); if (b.dataset.wibase === 'total') n.base = 'total'; else delete n.base; haptic(); return wiSave(n); }
+      if ((b = t.closest('[data-wisort]'))) { const n = Object.assign({}, wi); if (b.dataset.wisort === 'manual') n.sort = 'manual'; else delete n.sort; haptic(); return wiSave(n); }
+      if ((b = t.closest('[data-witoggle]'))) { const id = b.dataset.witoggle; haptic(); return wiSave(Object.assign({}, wi, { items: wi.items.map(x => x.id === id ? Object.assign({}, x, { on: !x.on }) : x) })); }
+      if ((b = t.closest('[data-wiup]'))) return wiMove(b.dataset.wiup, -1);
+      if ((b = t.closest('[data-widown]'))) return wiMove(b.dataset.widown, 1);
+      if ((b = t.closest('[data-widel]'))) return wiDelete([b.dataset.widel]);
+      if ((b = t.closest('[data-wiedit]'))) { const it = wi.items.find(x => x.id === b.dataset.wiedit); if (it) openWhatIfForm(it); return; }
+      if (t.closest('#wi-clear')) {
+        if (await confirmDlg('Clear plan? · ล้างแผน', `Remove all ${entriesWord(wi.items.length)} from your What if plan? Your real money doesn’t change.`, 'Clear all', true)) await wiDelete(wi.items.map(x => x.id));
+      }
+    });
+    $('#wi-cancel').addEventListener('click', closeWhatIfForm);
+    $('#wi-save').addEventListener('click', () => saveWhatIfForm(false));
+    $('#wi-another').addEventListener('click', () => saveWhatIfForm(true));
+    $('#wi-form').addEventListener('submit', ev => { ev.preventDefault(); saveWhatIfForm(false); });
+    $('#wi-form').addEventListener('input', () => { $('#wi-err').hidden = true; wiPreview(); });
+    $('#wi-form').addEventListener('change', wiPreview);
+    $('#wi-date-clear').addEventListener('click', () => { $('#wi-date').value = ''; wiPreview(); });
+    $('#wi-form-seg').addEventListener('click', ev => { const b = ev.target.closest('[data-wiform]'); if (b && wiForm) { wiForm.on = b.dataset.wiform === 'on'; haptic(); wiPreview(); } });
+    $('#wi-f-del').addEventListener('click', () => { if (wiForm && wiForm.id) wiDelete([wiForm.id], true); });
+    enableSheetDrag($('#wisheet'), closeWhatIfForm);
+    const open = $('#ml-whatif'); if (open) open.addEventListener('click', () => setView('whatif'));
+  }
+
   async function buildBackup() {
     const entries = [];
     for (const e of L.sortNewest(state.entries)) {
@@ -1943,6 +2136,7 @@
       settings: { start: state.settings.start, symbol: state.settings.symbol, customCats: state.settings.customCats }, entries,
       moneyLeft: { accounts: state.ml.accounts.map(x => Object.assign({}, x)), bank: state.ml.bank, bankUpdated: state.ml.bankUpdated, groups: [], items, snapshots: state.ml.snaps.slice().sort((a, b) => a.ts - b.ts) },
       moneyMother: { items: mmItems }, history: (hist || []).slice(), lastUpdated: stamps ? JSON.parse(JSON.stringify(stamps)) : null,
+      whatif: normWhatIf(wi),
       salary: salaryCfg ? { amount: salaryCfg.amount, on: salaryCfg.on, day: salaryCfg.day, month: salaryCfg.month, months: (salaryCfg.months || []).slice() } : null };
   }
   async function exportBackup(mode) {
@@ -2023,7 +2217,7 @@
     const mm = parseMother(data.moneyMother);
     const partial = Array.isArray(data.partial) ? data.partial : null;
     const salary = data.salary && typeof data.salary === 'object' ? L.normSalary(data.salary, Date.now()) : null;
-    return { entries, bad, ml, mm, history: L.normHistory(data.history), salary, mlOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyLeft'), mmOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyMother'),
+    return { entries, bad, ml, mm, history: L.normHistory(data.history), salary, whatif: data.whatif && typeof data.whatif === 'object' && Array.isArray(data.whatif.items) ? normWhatIf(data.whatif) : null, mlOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyLeft'), mmOnly: !!(partial && partial.length === 1 && partial[0] === 'moneyMother'),
       settings: { start: Number.isInteger(s.start) ? s.start : 0, symbol: typeof s.symbol === 'string' && s.symbol ? s.symbol.slice(0, 4) : '฿', customCats: Array.isArray(s.customCats) ? s.customCats.filter(c => c && c.id && c.name) : [] }, exportedAt: data.exportedAt };
   }
   async function applyMoneyLeft(ml, replace) {
@@ -2078,6 +2272,7 @@
       if (parsed.history.length) { hist = parsed.history; await DB.setKV('history', hist); } // the backup's history; the restore itself is logged next
       if (parsed.salary) await DB.setKV('salary', parsed.salary); else await DB.setKV('salary', null);
       await applyMother(parsed.mm, true);
+      await applyWhatIf(parsed, true);
       await loadAll();
     });
     thumbURLs.forEach(v => revokeLater(v.url)); thumbURLs.clear();
@@ -2150,6 +2345,7 @@
       await applyMoneyLeft(parsed.ml, mode === 'replace');
       await applyMother(parsed.mm, mode === 'replace');
       if (parsed.salary && !salaryCfg) await DB.setKV('salary', parsed.salary);
+      await applyWhatIf(parsed, false);
       await loadAll();
     });
     resetThumbs();
@@ -2221,6 +2417,7 @@
     if (form) closeSheet(); if (mlform) closeMLSheet(); if (acform) closeAcctSheet(); closePeek(); if (!$('#viewer').hidden) closeViewer();
     $('#dlg').hidden = true;
     driveEpoch++; clearTimeout(driveTimer); if (driveCfg && driveBusy) driveDirty = true; driveCfg = null;
+    closeWhatIfForm(); wi = { items: [] }; $('#wi-root').innerHTML = ''; ['#wi-name', '#wi-amount', '#wi-date', '#wi-note'].forEach(q => { $(q).value = ''; }); $('#wi-preview').innerHTML = '';
     hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle(); if (!$('#pendsheet').hidden) closePending(); if (!$('#addsheet').hidden) closeAddChooser(); if (sel) endSelect();
     currentDEK = null; DB.setKey(null);
     stamps = null; stampPending.clear(); state.entries = []; state.ml = { bank: 0, bankUpdated: null, accounts: [], groups: [], items: [], snaps: [] }; state.mm = { items: [] };
@@ -2756,7 +2953,7 @@
     $('#catlist').addEventListener('click', ev => { const r = ev.target.closest('[data-cat]'); if (!r) return; state.filter = { month: state.sumMonth, category: r.dataset.cat, query: '' }; setView('moneyleft'); });
     // sheet
     $('#sheet-cancel').addEventListener('click', closeSheet);
-    $('#scrim').addEventListener('click', () => { if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else if (!$('#pendsheet').hidden) closePending(); else if (!$('#addsheet').hidden) closeAddChooser(); else closeSheet(); });
+    $('#scrim').addEventListener('click', () => { if (wiForm) closeWhatIfForm(); else if (acform) closeAcctSheet(); else if (mlform) closeMLSheet(); else if (!$('#histsheet').hidden) closeHistory(); else if (!$('#settlesheet').hidden) closeSettle(); else if (!$('#pendsheet').hidden) closePending(); else if (!$('#addsheet').hidden) closeAddChooser(); else closeSheet(); });
     $('#sheet-save').addEventListener('click', saveForm);
     $('#form').addEventListener('submit', ev => { ev.preventDefault(); saveForm(); });
     $('#f-amount').addEventListener('input', ev => {
@@ -2815,6 +3012,7 @@
     // install hint
     $('#installhint-x').addEventListener('click', () => { $('#installhint').hidden = true; DB.setKV('hintDismissed', true); });
     enableSheetDrag($('#sheet'), closeSheet);
+    bindWhatIf();
     enableSheetDrag($('#mlsheet'), closeMLSheet);
     bindMoneyLeft();
     // refresh "Today"/"This month" labels when returning to the app
