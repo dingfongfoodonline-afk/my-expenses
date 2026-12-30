@@ -1085,5 +1085,84 @@ body.selecting .mltotal { margin-bottom: 12px; }
 #wisheet .wiinst-h > span { flex: none; gap: 4px; }
 
 /* v1.8.12: money left if unallocated installment amounts are also subtracted */
-#view-whatif .wi-unalloc-hint { font-size: 38px; line-height: 1.15; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--red); background: var(--bg2); border-radius: 18px; padding: 10px 12px; margin: 3px 0 10px; overflow-wrap: break-word; }
+#view-whatif .wi-unalloc-hint { font-size: 15px; line-height: 1.35; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--red); background: var(--bg2); border-radius: 18px; padding: 10px 12px; margin: 3px 0 10px; overflow-wrap: break-word; }
 #view-whatif .wi-unalloc-hint b { font: inherit; color: var(--red); white-space: nowrap; }
+
+/* v1.8.13: wrapper is invisible to layout unless the wide layout makes it a column */
+.duo-col { display: contents; }
+
+/* ---------- v1.8.13: wide / regular-width layout (open iPhone Duo, large landscape) ----------
+   Only applies from 768px wide. Narrow phones keep every rule above unchanged. */
+@media (min-width: 768px) {
+  :root {
+    --duo-rail: 96px;
+    --duo-gap: 24px;
+    --duo-pad: 20px;
+    /* left edge of the content area */
+    --duo-x0: calc(var(--sal) + var(--duo-rail) + var(--duo-pad));
+    /* width of the left pane so the gap between panes sits on the middle of the screen (the fold) */
+    --duo-left: max(280px, calc(50vw - var(--duo-x0) - var(--duo-gap) / 2));
+  }
+  #app { max-width: none; margin: 0;
+    padding: calc(var(--sat) + 12px) calc(var(--sar) + var(--duo-pad)) calc(var(--sab) + 40px) var(--duo-x0); }
+
+  /* bottom tab bar becomes a vertical rail on the leading side */
+  .tabbar { left: calc(var(--sal) + 12px); right: auto; top: calc(var(--sat) + 16px); bottom: calc(var(--sab) + 16px);
+    width: var(--duo-rail); max-width: none; height: auto; margin: 0; flex-direction: column; justify-content: center; gap: 10px;
+    padding: 12px 8px; border-radius: 36px; }
+  .tabbar .tab { flex: 0 0 auto; width: 100%; min-height: 76px; border-radius: 26px; font-size: 12px; gap: 4px; }
+  .tabbar .tab svg { width: 28px; height: 28px; }
+
+  .fab { right: calc(var(--sar) + 28px); bottom: calc(var(--sab) + 28px); }
+
+  /* two panes: summary on the left of the fold, lists on the right */
+  #view-moneyleft.active, #view-mother.active, #view-whatif.active, #view-settings.active {
+    display: grid; grid-template-columns: var(--duo-left) minmax(0, 1fr); column-gap: var(--duo-gap); align-items: start; }
+  #view-moneyleft > *, #view-mother > *, #view-settings > * { grid-column: 1; min-width: 0; }
+  #view-moneyleft > #ml-groups, #view-moneyleft > #ml-empty, #view-moneyleft > #ml-rec-h, #view-moneyleft > #ml-received,
+  #view-moneyleft > #ml-snap-h, #view-moneyleft > #ml-snaps,
+  #view-mother > #mm-list, #view-mother > #mm-empty, #view-mother > #mm-rec-h, #view-mother > #mm-received { grid-column: 2; }
+  #view-moneyleft > #ml-groups, #view-mother > #mm-list { grid-row: 1 / span 40; }
+  #view-moneyleft > #ml-groups > .flabel:first-child, #view-mother > #mm-list > .flabel:first-child { margin-top: 8px; }
+  /* narrower panes: let the summary card buttons stack instead of squeezing */
+  .bc-row { flex-wrap: wrap; }
+  .bc-row .bc-col { min-width: 150px; }
+  /* narrow left pane: the as-of date drops under its label instead of being cut off */
+  .wiasof-l { flex-wrap: wrap; }
+  .wiasof-l #wi-asof { flex: 1 1 124px; width: auto; min-width: 124px; }
+
+  #view-whatif > header { grid-column: 1 / -1; }
+  #view-whatif > #wi-root { display: contents; }
+  #wi-root > * { grid-column: 1; min-width: 0; }
+  #wi-root > #wi-timeline, #wi-root > .wihead, #wi-root > .wisort, #wi-root > #wi-list, #wi-root > #wi-empty { grid-column: 2; }
+  #wi-root > .wihead { grid-row: 1; margin-top: 8px; }
+  #wi-root > #wi-timeline { grid-row: 2; margin-top: 0; margin-bottom: 12px; }
+  #wi-root > .wisort { grid-row: 3; }
+  #wi-root > #wi-list, #wi-root > #wi-empty { grid-row: 4 / span 20; }
+
+  /* settings: groups flow down the left pane, then the right pane */
+  #view-settings.active { grid-auto-flow: row; }
+  #view-settings > header { grid-column: 1 / -1; }
+  #view-settings > .ver { grid-column: 1; }
+  #view-settings > #set-col-r { display: block; grid-column: 2; grid-row: 2 / span 40; min-width: 0; }
+  #view-settings > #set-col-r > .group-h:first-child { margin-top: 26px; }
+
+  /* sheets open as a panel on the right of the fold; dialogs move off the fold to the right pane */
+  .sheet { left: auto; right: calc(var(--sar) + 16px); width: min(600px, calc(50vw - var(--sar) - 16px - var(--duo-gap) / 2));
+    max-width: none; margin: 0; top: calc(var(--sat) + 16px); bottom: calc(var(--sab) + 16px); border-radius: 34px; border-bottom: .5px solid var(--glass-line); }
+  .sheet.sheet-short { top: auto; }
+  .dlg-scrim { justify-items: end; padding-right: calc(var(--sar) + 24px); }
+  .dlg { margin-right: max(0px, calc(25vw - 150px - var(--sar) - 24px)); }
+
+  #selbar { left: auto; right: calc(var(--sar) + 24px); width: min(520px, calc(50vw - 48px)); margin: 0; bottom: calc(var(--sab) + 24px); }
+  body.selecting .fab { display: none; }
+  .toast { left: auto; right: calc(var(--sar) + 24px); transform: none; bottom: calc(var(--sab) + 110px); max-width: calc(50vw - 48px); }
+}
+
+/* When the browser reports the two fold segments, size the panes from the real segment edges. */
+@media (min-width: 768px) and (horizontal-viewport-segments: 2) {
+  :root {
+    --duo-left: max(280px, calc(env(viewport-segment-width 0 0, 50vw) - var(--duo-x0) - var(--duo-gap) / 2));
+    --duo-gap: max(28px, calc(env(viewport-segment-left 1 0, 50vw) - env(viewport-segment-right 0 0, 50vw) + 20px));
+  }
+}
