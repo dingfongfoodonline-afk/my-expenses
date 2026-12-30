@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.10';
+  const APP_VERSION = '1.8.11';
 
   const state = {
     entries: [],
@@ -1920,6 +1920,165 @@
   // ---------- v1.8.10 What if · ถ้าซื้อ… : a sandbox purchase planner ----------
   // Stored on its own in kv 'whatif' (encrypted like other data). It only READS real balances; it never changes
   // accounts, entries, Money Mother, history or update stamps.
+  // ---------- v1.8.11 installments: every installment amount and month/date is typed by the user ----------
+  let wiAsOf = null, wiTimelineOpen = true; // as-of is a view control: null = end of this month, 'all' = every payment
+  const wiToday = () => L.dayKey(now());
+  const wiValidMonth = m => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  function wiMonthEnd(ym) { const [y, m] = ym.split('-').map(Number); return ym + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0'); }
+  function wiMonthLabel(ym) { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }); }
+  function wiAsOfDate() { return wiAsOf === 'all' ? 'all' : (wiAsOf || wiMonthEnd(wiToday().slice(0, 7))); }
+  function wiMode() { return wi.mode || 'cashflow'; }
+  function normInstallment(r) {
+    const out = { lines: [] }, seen = new Set();
+    const dep = Number(r.deposit);
+    if (Number.isSafeInteger(dep) && dep > 0) {
+      out.deposit = dep;
+      if (wiValidDate(r.depositDate)) out.depositDate = r.depositDate;
+    }
+    for (const l of Array.isArray(r.lines) ? r.lines : []) {
+      if (!l || typeof l !== 'object') continue;
+      const amount = Number(l.amount);
+      if (!Number.isSafeInteger(amount) || amount <= 0) continue;
+      const isDate = wiValidDate(l.date), isMonth = !isDate && wiValidMonth(l.month);
+      if (!isDate && !isMonth) continue;
+      let id = l.id == null || l.id === '' ? '' : String(l.id);
+      if (!id || seen.has(id)) id = 'wl-' + L.uid();
+      seen.add(id);
+      const line = { id, amount };
+      if (isDate) line.date = l.date; else line.month = l.month;
+      out.lines.push(line);
+    }
+    return out;
+  }
+  function wiDepDate(it) { return (it.inst && it.inst.depositDate) || it.date || wiToday(); }
+  // the individual payments of one entry; sortKey '' = no date (counted always)
+  function wiPayments(it) {
+    if (!it.inst) return [{ id: it.id, entry: it, kind: 'plain', amount: it.amount, key: it.date || '', label: it.date ? fmtDate(it.date) : 'No date · ไม่ระบุวันที่' }];
+    const out = [], n = it.inst;
+    if (n.deposit) { const d = wiDepDate(it); out.push({ id: it.id, entry: it, kind: 'deposit', amount: n.deposit, key: d, label: fmtDate(d) }); }
+    n.lines.forEach((l, i) => out.push({ id: it.id, entry: it, kind: 'line', n: i + 1, amount: l.amount, key: l.date || (l.month + '-01'), label: l.date ? fmtDate(l.date) : wiMonthLabel(l.month) }));
+    return out;
+  }
+  const wiDue = p => { const a = wiAsOfDate(); return !p.key || a === 'all' || p.key <= a; };
+  function wiCounted(it) {
+    const mode = wiMode();
+    if (!it.inst) return mode === 'cashflow' ? (wiDue(wiPayments(it)[0]) ? it.amount : 0) : it.amount;
+    if (mode === 'full') return it.amount;
+    if (mode === 'owed') return Math.max(0, it.amount - (it.inst.deposit || 0));
+    return wiPayments(it).reduce((a, p) => a + (wiDue(p) ? p.amount : 0), 0);
+  }
+  function wiAllocated(inst) { return (inst.deposit || 0) + inst.lines.reduce((a, l) => a + l.amount, 0); }
+  function wiTimelineHTML(base) {
+    const pays = [];
+    for (const it of wi.items) if (it.on) for (const p of wiPayments(it)) pays.push(Object.assign({ seq: pays.length }, p));
+    pays.sort((a, b) => {
+      if (!a.key && !b.key) return a.seq - b.seq;
+      if (!a.key) return -1; if (!b.key) return 1; // undated payments count now
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : a.seq - b.seq;
+    });
+    if (!pays.length) return '';
+    let run = base;
+    const rows = pays.map(p => {
+      const due = wiDue(p); if (due) run -= p.amount;
+      const kind = p.kind === 'deposit' ? 'Deposit · มัดจำ' : p.kind === 'line' ? `Installment ${p.n} · ผ่อน` : 'One-off · ครั้งเดียว';
+      return `<button type="button" class="witl-row${due ? '' : ' later'}" data-wiedit="${esc(p.id)}" data-due="${due ? '1' : '0'}">
+        <span class="witl-t"><b>${esc(p.entry.name)}</b><small>${esc(p.label)} · ${kind}</small></span>
+        <span class="witl-a"><b>−${money(p.amount, { auto: true })}</b><small class="${due && run < 0 ? 'neg' : ''}">${due ? 'Left · เหลือ ' + money(run, { auto: true }) : 'Later · ภายหลัง'}</small></span></button>`;
+    }).join('');
+    return `<details class="witl" id="wi-timeline"${wiTimelineOpen ? ' open' : ''}><summary>Payment timeline · ลำดับการจ่าย <span>${pays.length}</span></summary><div class="witl-body">${rows}</div></details>`;
+  }
+  function wiControlsHTML() {
+    const mode = wiMode(), a = wiAsOfDate();
+    const desc = mode === 'full' ? 'Installment purchases: subtract the full price now. · หักราคาเต็มทันที'
+      : mode === 'owed' ? 'Installment purchases: subtract total price minus deposit (what is still owed). · หักยอดที่เหลือหลังหักมัดจำ'
+      : 'Payments due up to the as-of date · หักเฉพาะยอดที่ถึงกำหนด';
+    return `<div class="wimodes" role="group" aria-label="How to count purchases">
+      <button type="button" data-wimode="full" aria-pressed="${mode === 'full'}" class="${mode === 'full' ? 'on' : ''}">Full total<small>ราคาเต็ม</small></button>
+      <button type="button" data-wimode="cashflow" aria-pressed="${mode === 'cashflow'}" class="${mode === 'cashflow' ? 'on' : ''}">By date<small>ตามวันที่จ่าย</small></button>
+      <button type="button" data-wimode="owed" aria-pressed="${mode === 'owed'}" class="${mode === 'owed' ? 'on' : ''}">Remaining owed<small>ยอดค้างผ่อน</small></button></div>
+      ${mode === 'cashflow' ? `<div class="wiasof" id="wi-asof-box">
+        <div class="wiasof-r"><button type="button" class="wia-step" data-wistep="-1" aria-label="Previous month">‹</button>
+        <label class="wiasof-l"><span>As of · ถึงวันที่</span><input type="date" id="wi-asof" aria-label="As of date" value="${a === 'all' ? '' : esc(a)}"></label>
+        <button type="button" class="wia-step" data-wistep="1" aria-label="Next month">›</button></div>
+        <div class="wiasof-q"><span id="wi-asof-label">${a === 'all' ? 'All dates · ทุกวันที่' : esc(wiMonthLabel(a.slice(0, 7)))}</span>
+        <button type="button" data-wiasof="today" class="${wiAsOf === wiToday() ? 'on' : ''}">Today · วันนี้</button>
+        <button type="button" data-wiasof="month" class="${wiAsOf === null ? 'on' : ''}">This month</button>
+        <button type="button" data-wiasof="all" class="${wiAsOf === 'all' ? 'on' : ''}">All · ทั้งหมด</button></div></div>` : ''}
+      <p class="wimodedesc" id="wi-mode-desc">${desc}</p>`;
+  }
+
+  // editor: installment part
+  function wiSyncLines() {
+    if (!wiForm || !wiForm.lines) return;
+    $$('#wi-inst-lines .wiinst').forEach(el => {
+      const l = wiForm.lines.find(x => x.id === el.dataset.line); if (!l) return;
+      l.amount = $('[data-lf="amount"]', el).value; l.when = $('[data-lf="when"]', el).value;
+    });
+  }
+  function wiRenderLines() {
+    if (!wiForm) return;
+    const ls = wiForm.lines || [];
+    $('#wi-inst-lines').innerHTML = ls.map((l, i) => `<div class="wiinst" data-line="${esc(l.id)}">
+      <div class="wiinst-h"><b>Installment ${i + 1} · งวดที่ ${i + 1}</b><span>
+        <button type="button" class="wiinst-kind" data-lact="kind" aria-label="${l.kind === 'date' ? 'Use month only' : 'Use exact date'}" title="${l.kind === 'date' ? 'Use month only · ใช้เฉพาะเดือน' : 'Use exact date · ใช้วันที่'}">${l.kind === 'date' ? 'Date · วันที่' : 'Month · เดือน'} ⇄</button>
+        <button type="button" data-lact="up" aria-label="Move installment ${i + 1} up" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" data-lact="down" aria-label="Move installment ${i + 1} down" ${i === ls.length - 1 ? 'disabled' : ''}>↓</button>
+        <button type="button" class="wiinst-del" data-lact="del" aria-label="Delete installment ${i + 1}">✕</button></span></div>
+      <div class="wiinst-f"><input data-lf="amount" inputmode="decimal" placeholder="Amount · จำนวนเงิน" aria-label="Installment ${i + 1} amount" value="${esc(l.amount)}">
+        <input data-lf="when" type="${l.kind === 'date' ? 'date' : 'month'}" aria-label="Installment ${i + 1} ${l.kind === 'date' ? 'date' : 'month'}" value="${esc(l.when)}"></div>
+    </div>`).join('');
+  }
+  function wiDefaultDep() { return $('#wi-date').value || wiToday(); }
+  function wiShowInst() {
+    if (!wiForm) return;
+    const on = !!wiForm.instOn;
+    $('#wi-inst-toggle').setAttribute('aria-checked', String(on));
+    $('#wi-inst').hidden = !on;
+    $('#wi-amount-kind').hidden = !on;
+  }
+  // reads the editor into an installment object; lenient = true ignores unfinished lines (live preview)
+  function wiReadInst(lenient) {
+    wiSyncLines();
+    const raw = $('#wi-deposit').value.trim(), lines = [];
+    let deposit = 0;
+    if (raw) {
+      deposit = L.toCents(raw);
+      if (!Number.isSafeInteger(deposit) || deposit < 0) { if (!lenient) return { error: 'Enter a valid deposit · ใส่มัดจำให้ถูกต้อง', focus: '#wi-deposit' }; deposit = 0; }
+    }
+    for (let i = 0; i < wiForm.lines.length; i++) {
+      const l = wiForm.lines[i], a = L.toCents(l.amount);
+      const okA = Number.isSafeInteger(a) && a > 0, okD = l.kind === 'date' ? wiValidDate(l.when) : wiValidMonth(l.when);
+      if (!okA || !okD) {
+        if (lenient) { if (okA) lines.push({ id: l.id, amount: a, date: '9999-12-31', draft: true }); continue; }
+        return { error: `Installment ${i + 1}: enter an amount greater than 0 and a ${l.kind === 'date' ? 'date' : 'month'} · ใส่งวดที่ ${i + 1} ให้ครบ`, line: l.id, field: okA ? 'when' : 'amount' };
+      }
+      const line = { id: l.id, amount: a }; line[l.kind === 'date' ? 'date' : 'month'] = l.when; lines.push(line);
+    }
+    const inst = { lines };
+    if (deposit > 0) {
+      inst.deposit = deposit;
+      const d = $('#wi-deposit-date').value;
+      if (d && !wiValidDate(d)) { if (!lenient) return { error: 'Enter a valid deposit date · ใส่วันที่มัดจำให้ถูกต้อง', focus: '#wi-deposit-date' }; }
+      else if (d && wiForm.depCustom) inst.depositDate = d;
+    }
+    return { inst };
+  }
+  function wiInstPreview(total) {
+    if (!wiForm || !wiForm.instOn) return;
+    const inst = wiReadInst(true).inst, dep = inst.deposit || 0, sum = inst.lines.reduce((a, l) => a + l.amount, 0);
+    const rem = total - dep - sum, el = $('#wi-tally');
+    const dd = $('#wi-deposit-date').value;
+    if (!wiForm.depCustom) $('#wi-deposit-date').value = wiDefaultDep();
+    else if (!dd) $('#wi-deposit-help').textContent = 'Default: ' + fmtDate(wiDefaultDep());
+    $('#wi-deposit-help').textContent = !wiForm.depCustom ? 'Default: purchase date, or today · ค่าเริ่มต้น' : 'Custom deposit date · วันที่มัดจำที่เลือก';
+    el.className = 'witally' + (rem < 0 ? ' over' : rem === 0 && total > 0 ? ' ok' : '');
+    el.innerHTML = `<div><span>Total price · ราคาเต็ม</span><b>${money(total, { auto: true })}</b></div><div><span>Deposit · มัดจำ</span><b id="wi-t-dep">${money(dep, { auto: true })}</b></div>
+      <div><span>Installments · ผ่อน (${inst.lines.length})</span><b id="wi-t-sum">${money(sum, { auto: true })}</b></div>
+      <div class="witally-r"><span>${rem < 0 ? 'Over total · เกินราคา' : rem === 0 && total > 0 ? 'Fully allocated · ครบแล้ว' : 'Unallocated · ยังไม่ได้แบ่ง'}</span><b id="wi-t-rem">${money(rem, { auto: true })}</b></div>
+      ${rem < 0 ? `<p>Deposit + installments are ${money(-rem, { auto: true })} more than the total price. You can still save this plan.</p>` : ''}`;
+    return inst;
+  }
+
   let wi = { items: [] }, wiForm = null, wiQueue = Promise.resolve(), wiBusy = false;
   function wiValidDate(d) {
     if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
@@ -1937,10 +2096,12 @@
       if (wiValidDate(r.date)) it.date = r.date;
       const note = typeof r.note === 'string' ? r.note.trim().slice(0, 500) : '';
       if (note) it.note = note;
+      if (r.inst && typeof r.inst === 'object' && !Array.isArray(r.inst)) it.inst = normInstallment(r.inst);
       out.items.push(it);
     }
     if (o.base === 'total') out.base = 'total';
     if (o.sort === 'manual') out.sort = 'manual';
+    if (o.mode === 'full' || o.mode === 'owed') out.mode = o.mode;
     return out;
   }
   async function wiSave(next) {
@@ -1971,28 +2132,31 @@
       return a.i - b.i;
     }).map(x => x.it);
   }
-  function wiSpent(items) { return items.reduce((a, i) => a + (i.on !== false ? i.amount : 0), 0); }
+  function wiSpent(items) { return items.reduce((a, i) => a + (i.on !== false ? wiCounted(i) : 0), 0); }
   function renderWhatIf() {
     if (state.view !== 'whatif') return;
     const { t, base } = wiBase(), list = wiOrdered(), spent = wiSpent(list), left = base - spent;
     const inc = list.filter(i => i.on).length, total = wi.base === 'total', manual = wi.sort === 'manual';
     let running = base, shownUndated = false;
     const rows = list.map((it, idx) => {
-      if (it.on) running -= it.amount;
+      const counted = wiCounted(it);
+      if (it.on) running -= counted;
       let sep = '';
       if (!manual && !it.date && !shownUndated && list.some(x => x.date)) { sep = '<div class="wisep">No date · ไม่ระบุวันที่</div>'; shownUndated = true; }
       const sub = [it.date ? '📅 ' + esc(fmtDate(it.date)) : 'No date · ไม่ระบุวันที่', it.note ? esc(it.note.split('\n')[0]) : ''].filter(Boolean).join(' · ');
       const moves = manual ? `<span class="wimove"><button type="button" data-wiup="${esc(it.id)}" aria-label="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button><button type="button" data-widown="${esc(it.id)}" aria-label="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button></span>` : '';
       return `${sep}<div class="wiitem${it.on ? '' : ' off'}" data-wi="${esc(it.id)}">
         <div class="wimain"><button type="button" class="wibody" data-wiedit="${esc(it.id)}"><span class="winame">${esc(it.name)}</span><span class="wisub">${sub}</span></button>
-        <span class="wiamt">${it.on ? '−' : ''}${money(it.amount, { auto: true })}</span>
+        <span class="wiamt">${it.on && (counted || !it.inst && wiMode() !== 'cashflow') ? '−' : ''}${money(counted, { auto: true })}</span>
         <button type="button" class="switchrow wi-sw" role="switch" aria-checked="${it.on}" aria-label="Include ${esc(it.name)}" data-witoggle="${esc(it.id)}"><span class="sw" aria-hidden="true"><i></i></span></button></div>
+        ${it.inst ? `<button type="button" class="wiinst-info" data-wiedit="${esc(it.id)}">💳 Installments · ผ่อน · Total ${money(it.amount, { auto: true })} · ${it.inst.lines.length} payment${it.inst.lines.length === 1 ? '' : 's'}${wiAllocated(it.inst) < it.amount ? `<br><span class="wiunalloc">Unallocated · ยังไม่ได้แบ่ง ${money(it.amount - wiAllocated(it.inst), { auto: true })}</span>` : wiAllocated(it.inst) > it.amount ? `<br><span class="wiunalloc">Over total · เกินราคา ${money(wiAllocated(it.inst) - it.amount, { auto: true })}</span>` : ''}</button>` : (!counted && wiMode() === 'cashflow' ? `<div class="wiinst-info">Later · ภายหลัง · ${money(it.amount, { auto: true })} (not counted yet)</div>` : '')}
         <div class="wifoot"><span class="wirun${it.on && running < 0 ? ' neg' : ''}">${it.on ? `Left · เหลือ <b>${money(running, { auto: true })}</b>` : 'Not included · ไม่นับรวม'}</span>${moves}
         <button type="button" class="widel" data-widel="${esc(it.id)}" aria-label="Delete ${esc(it.name)}">Delete · ลบ</button></div></div>`;
     }).join('');
     const label = total ? 'Main Money total' : 'bank + cash';
     $('#wi-root').innerHTML = `
       <div class="segmented wi-seg ${total ? 'income' : ''}" aria-label="Starting money"><button type="button" data-wibase="bank" class="${total ? '' : 'on'}">Bank + Cash · มีตอนนี้</button><button type="button" data-wibase="total" class="${total ? 'on' : ''}">Total · รวมรอรับ</button><span class="seg-thumb"></span></div>
+      ${wiControlsHTML()}
       <div class="wisum${left < 0 ? ' neg' : ''}" id="wi-sum" aria-live="polite">
         <div class="ss-l">Money left · เงินคงเหลือ</div>
         <div class="wi-left" id="wi-left">${money(left, { auto: true })}</div>
@@ -2002,19 +2166,27 @@
       </div>
       <p class="wibasenote" id="wi-basenote">Based on your current ${label}: ${money(base, { auto: true })}. ${total ? `Includes ${money(t.pending, { auto: true })} pending (salary when on, Money Mother).` : `Excludes ${money(t.pending, { auto: true })} pending.`}<br>🔒 Plan only · แผนจำลอง — real money doesn’t change</p>
       <button type="button" class="wiadd" id="wi-add">＋ Add planned purchase · เพิ่มรายการที่จะซื้อ</button>
+      ${wiMode() === 'cashflow' && list.some(x => x.inst) ? wiTimelineHTML(base) : ''}
       <div class="flabel wihead"><span>Planned · วางแผน (${list.length})</span>${list.length ? '<button type="button" class="linkbtn" id="wi-clear">Clear all · ล้างทั้งหมด</button>' : ''}</div>
       ${list.length ? `<div class="wisort"><button type="button" data-wisort="date" class="${manual ? '' : 'on'}">By date · ตามวันที่</button><button type="button" data-wisort="manual" class="${manual ? 'on' : ''}">My order · เรียงเอง</button></div>
       <div id="wi-list" class="wilist">${rows}</div>` : '<div class="items wiempty" id="wi-empty"><div>🛍️</div><b>Try a purchase before you buy</b><p>Add the things you’re thinking of buying and see how much money you’d have left.<br>เพิ่มสิ่งที่อยากซื้อ แล้วดูว่าจะเหลือเงินเท่าไหร่</p></div>'}`;
   }
   function openWhatIfForm(it) {
     wiForm = { id: it ? it.id : null, on: it ? it.on : true };
-    $('#wi-sheet-title').textContent = it ? 'Edit plan · แก้ไข' : 'Planned purchase · รายการที่จะซื้อ';
+    $('#wi-sheet-title').textContent = it ? 'Edit plan · แก้ไข' : 'New plan · เพิ่มแผน';
     $('#wi-name').value = it ? it.name : '';
     $('#wi-amount').value = it ? String(it.amount / 100) : '';
     $('#wi-date').value = it && it.date ? it.date : '';
     $('#wi-note').value = it && it.note ? it.note : '';
     $('#wi-f-del').hidden = !it;
     $('#wi-fsym').textContent = state.settings.symbol;
+    wiForm.instOn = !!(it && it.inst);
+    wiForm.depCustom = !!(it && it.inst && it.inst.depositDate);
+    wiForm.lines = it && it.inst ? it.inst.lines.map(l => ({ id: l.id, amount: String(l.amount / 100), kind: l.date ? 'date' : 'month', when: l.date || l.month })) : [];
+    $('#wi-deposit').value = it && it.inst && it.inst.deposit ? String(it.inst.deposit / 100) : '';
+    $('#wi-deposit-date').value = wiForm.depCustom ? it.inst.depositDate : wiDefaultDep();
+    $('#wi-deposit-help').textContent = '';
+    wiRenderLines(); wiShowInst();
     $('#wi-err').hidden = true;
     wiPreview(); showSheetEl($('#wisheet')); haptic();
   }
@@ -2025,7 +2197,13 @@
     $('#wi-form-seg').classList.toggle('income', !wiForm.on);
     $('#wi-date-clear').hidden = !$('#wi-date').value;
     const a = L.toCents($('#wi-amount').value), others = wi.items.filter(i => i.id !== wiForm.id);
-    const draft = Number.isSafeInteger(a) && a > 0 && wiForm.on ? a : 0;
+    let draft = Number.isSafeInteger(a) && a > 0 && wiForm.on ? a : 0;
+    const ins = wiInstPreview(Number.isSafeInteger(a) && a > 0 ? a : 0);
+    if (ins && draft) {
+      const tmp = { id: wiForm.id || 'draft', amount: a, on: true, inst: ins };
+      if ($('#wi-date').value) tmp.date = $('#wi-date').value;
+      draft = wiCounted(tmp);
+    }
     const left = wiBase().base - wiSpent(others) - draft, el = $('#wi-preview');
     el.classList.toggle('neg', left < 0);
     el.innerHTML = `<span>Money left with this plan · เหลือถ้าซื้อ</span><b>${money(left, { auto: true })}</b>`;
@@ -2040,6 +2218,19 @@
     const it = { id: wiForm.id || 'wi-' + L.uid(), name, amount, on: wiForm.on };
     if (date) it.date = date;
     if (note) it.note = note;
+    if (wiForm.instOn) {
+      const r = wiReadInst(false);
+      if (r.error) {
+        show(r.error);
+        let el = r.focus ? $(r.focus) : null;
+        if (r.line) { const row = $$('#wi-inst-lines .wiinst').find(x => x.dataset.line === r.line); if (row) el = $(`[data-lf="${r.field}"]`, row); }
+        if (el) el.focus();
+        return;
+      }
+      it.inst = r.inst;
+      // an undated purchase: keep the deposit on the day it was entered, rather than moving it with today
+      if (it.inst.deposit && !it.inst.depositDate && !it.date) it.inst.depositDate = wiToday();
+    }
     const items = wi.items.slice(), idx = items.findIndex(x => x.id === it.id);
     if (idx >= 0) items[idx] = it; else items.push(it);
     wiBusy = true;
@@ -2084,6 +2275,15 @@
     v.addEventListener('click', async ev => {
       const t = ev.target; let b;
       if (t.closest('#wi-add')) return openWhatIfForm(null);
+      if ((b = t.closest('[data-wimode]'))) { const n = Object.assign({}, wi), m = b.dataset.wimode; if (m === 'full' || m === 'owed') n.mode = m; else delete n.mode; haptic(); return wiSave(n); }
+      if ((b = t.closest('[data-wistep]'))) {
+        const cur = wiAsOfDate(), baseM = (cur === 'all' ? wiToday() : cur).slice(0, 7), [y, m] = baseM.split('-').map(Number);
+        const d = new Date(y, m - 1 + Number(b.dataset.wistep), 1);
+        wiAsOf = wiMonthEnd(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
+        if (wiAsOf === wiMonthEnd(wiToday().slice(0, 7))) wiAsOf = null;
+        haptic(); renderWhatIf(); return;
+      }
+      if ((b = t.closest('[data-wiasof]'))) { const k = b.dataset.wiasof; wiAsOf = k === 'today' ? wiToday() : k === 'all' ? 'all' : null; haptic(); renderWhatIf(); return; }
       if ((b = t.closest('[data-wibase]'))) { const n = Object.assign({}, wi); if (b.dataset.wibase === 'total') n.base = 'total'; else delete n.base; haptic(); return wiSave(n); }
       if ((b = t.closest('[data-wisort]'))) { const n = Object.assign({}, wi); if (b.dataset.wisort === 'manual') n.sort = 'manual'; else delete n.sort; haptic(); return wiSave(n); }
       if ((b = t.closest('[data-witoggle]'))) { const id = b.dataset.witoggle; haptic(); return wiSave(Object.assign({}, wi, { items: wi.items.map(x => x.id === id ? Object.assign({}, x, { on: !x.on }) : x) })); }
@@ -2094,6 +2294,42 @@
       if (t.closest('#wi-clear')) {
         if (await confirmDlg('Clear plan? · ล้างแผน', `Remove all ${entriesWord(wi.items.length)} from your What if plan? Your real money doesn’t change.`, 'Clear all', true)) await wiDelete(wi.items.map(x => x.id));
       }
+    });
+    v.addEventListener('change', ev => {
+      if (ev.target.id === 'wi-asof') { const d = ev.target.value; wiAsOf = wiValidDate(d) ? d : (d ? wiAsOf : null); renderWhatIf(); }
+    });
+    v.addEventListener('toggle', ev => { if (ev.target.id === 'wi-timeline') wiTimelineOpen = ev.target.open; }, true);
+    $('#wi-inst-toggle').addEventListener('click', () => {
+      if (!wiForm) return;
+      wiForm.instOn = !wiForm.instOn;
+      if (wiForm.instOn && !wiForm.depCustom) $('#wi-deposit-date').value = wiDefaultDep();
+      wiShowInst(); wiPreview(); haptic();
+    });
+    ['input', 'change'].forEach(type => $('#wi-deposit-date').addEventListener(type, () => {
+      if (!wiForm) return;
+      wiForm.depCustom = !!$('#wi-deposit-date').value;
+      wiPreview();
+    }));
+    $('#wi-inst-add').addEventListener('click', () => {
+      if (!wiForm) return;
+      wiSyncLines(); wiForm.lines.push({ id: 'wl-' + L.uid(), amount: '', kind: 'month', when: '' });
+      wiRenderLines(); wiPreview(); haptic();
+    });
+    $('#wi-inst-lines').addEventListener('click', ev => {
+      const b = ev.target.closest('[data-lact]'); if (!b || !wiForm) return;
+      wiSyncLines();
+      const id = b.closest('.wiinst').dataset.line, ls = wiForm.lines, i = ls.findIndex(l => l.id === id), act = b.dataset.lact;
+      if (i < 0) return;
+      $('#wi-err').hidden = true;
+      if (act === 'del') ls.splice(i, 1);
+      else if (act === 'up' && i > 0) [ls[i - 1], ls[i]] = [ls[i], ls[i - 1]];
+      else if (act === 'down' && i < ls.length - 1) [ls[i + 1], ls[i]] = [ls[i], ls[i + 1]];
+      else if (act === 'kind') {
+        const l = ls[i];
+        if (l.kind === 'date') { l.kind = 'month'; l.when = wiValidDate(l.when) ? l.when.slice(0, 7) : ''; }
+        else { const m = l.when; l.kind = 'date'; l.when = wiValidMonth(m) ? m + '-01' : ''; }
+      }
+      wiRenderLines(); wiPreview(); haptic();
     });
     $('#wi-cancel').addEventListener('click', closeWhatIfForm);
     $('#wi-save').addEventListener('click', () => saveWhatIfForm(false));
@@ -2417,7 +2653,7 @@
     if (form) closeSheet(); if (mlform) closeMLSheet(); if (acform) closeAcctSheet(); closePeek(); if (!$('#viewer').hidden) closeViewer();
     $('#dlg').hidden = true;
     driveEpoch++; clearTimeout(driveTimer); if (driveCfg && driveBusy) driveDirty = true; driveCfg = null;
-    closeWhatIfForm(); wi = { items: [] }; $('#wi-root').innerHTML = ''; ['#wi-name', '#wi-amount', '#wi-date', '#wi-note'].forEach(q => { $(q).value = ''; }); $('#wi-preview').innerHTML = '';
+    closeWhatIfForm(); wi = { items: [] }; $('#wi-root').innerHTML = ''; ['#wi-name', '#wi-amount', '#wi-date', '#wi-note'].forEach(q => { $(q).value = ''; }); $('#wi-preview').innerHTML = ''; $('#wi-inst-lines').innerHTML = ''; $('#wi-tally').innerHTML = ''; $('#wi-deposit').value = ''; $('#wi-deposit-date').value = '';
     hist = null; histBase = null; histCause = null; if (!$('#histsheet').hidden) hideSheetEl($('#histsheet')); if (!$('#settlesheet').hidden) closeSettle(); if (!$('#pendsheet').hidden) closePending(); if (!$('#addsheet').hidden) closeAddChooser(); if (sel) endSelect();
     currentDEK = null; DB.setKey(null);
     stamps = null; stampPending.clear(); state.entries = []; state.ml = { bank: 0, bankUpdated: null, accounts: [], groups: [], items: [], snaps: [] }; state.mm = { items: [] };

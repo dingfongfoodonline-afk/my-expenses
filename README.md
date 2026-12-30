@@ -153,3 +153,13 @@ Open **What if** in the bottom bar, or **What if · ถ้าซื้อ…** o
 Money left starts from your current **Bank + Cash** by default. Switch to **Total** to also include Pending (salary when on, and Money Mother). A negative result is shown in red with the shortage.
 
 This is a separate plan: it never changes real balances, entries, Money Mother or history. It is saved in IndexedDB (encrypted when the lock is on) and included in backups and restore. Restoring an older backup that has no planner keeps the current plan.
+
+## What if installments (v1.8.11)
+Turn on **💳 Installment · ผ่อนชำระ** in a planned purchase. The amount becomes the total price. Enter an optional deposit and its date, then type each installment amount yourself and choose its month or an exact date. Lines can be reordered or deleted. The tally shows how much of the total is still unallocated, or if you are over (saving is still allowed).
+
+The **What if** tab has three views for installment purchases:
+- **Full total:** subtract the full price.
+- **By date (default):** subtract only payments due by the as-of date. It starts at the end of this month; use the arrows to step by month, pick any date, or choose Today or All. A payment timeline shows the running money left. Month-only installments count from the first day of that month.
+- **Remaining owed:** subtract total price minus deposit.
+
+Plain purchases are still single payments. In By date, a plain purchase counts when its date is on or before the as-of date; one without a date always counts. Unallocated amounts are shown on the entry but are not subtracted in By date.

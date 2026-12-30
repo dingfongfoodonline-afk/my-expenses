@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1.8.10">
+<meta name="app-version" content="1.8.11">
 <title>My Expenses</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -572,6 +572,7 @@
       <button type="button" data-wiform="off">Exclude · ไม่นับ</button>
       <span class="seg-thumb"></span>
     </div>
+    <div class="wihelp" id="wi-amount-kind" style="text-align:center;margin-top:10px" hidden>Total price · ราคาเต็ม</div>
     <div class="amountwrap">
       <span class="amount-sym" id="wi-fsym">฿</span>
       <input id="wi-amount" class="amount" inputmode="decimal" placeholder="0" aria-label="Amount" enterkeyhint="done">
@@ -584,6 +585,19 @@
     <div class="group">
       <label class="row"><span class="row-l">Date</span><input class="row-input" type="date" id="wi-date" aria-label="Planned date"></label>
       <button type="button" class="row link sm" id="wi-date-clear" hidden><span class="row-l">Clear date · ลบวันที่</span></button>
+    </div>
+    <div class="group wiinst-toggle"><button type="button" class="row switchrow" id="wi-inst-toggle" role="switch" aria-checked="false"><span class="row-l">💳 Installment · ผ่อนชำระ<small id="wi-inst-sub">Type each payment and its month yourself</small></span><span class="sw" aria-hidden="true"><i></i></span></button></div>
+    <div id="wi-inst" hidden>
+      <div class="flabel"><span>Deposit / down payment · มัดจำ <span class="muted">(optional)</span></span></div>
+      <div class="group">
+        <label class="row"><span class="row-l">Deposit · มัดจำ</span><input class="row-input" id="wi-deposit" inputmode="decimal" placeholder="0" aria-label="Deposit"></label>
+        <label class="row"><span class="row-l">Deposit date</span><input class="row-input" type="date" id="wi-deposit-date" aria-label="Deposit date"></label>
+      </div>
+      <p class="wihelp" id="wi-deposit-help"></p>
+      <div class="flabel"><span>Installments · งวดผ่อน</span></div>
+      <div id="wi-inst-lines" class="wiinst-lines"></div>
+      <button type="button" class="wiinst-add" id="wi-inst-add">＋ Add installment · เพิ่มงวดผ่อน</button>
+      <div class="witally" id="wi-tally" aria-live="polite"></div>
     </div>
     <div class="flabel"><span>Note · หมายเหตุ <span class="muted">(optional)</span></span></div>
     <div class="group"><textarea id="wi-note" rows="2" maxlength="500" placeholder="Note · หมายเหตุ" aria-label="Note"></textarea></div>

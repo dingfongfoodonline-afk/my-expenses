@@ -1014,3 +1014,72 @@ body.selecting .mltotal { margin-bottom: 12px; }
 #wisheet #wi-date { flex: 1; width: 100%; min-width: 0; height: 44px; text-align: right; -webkit-appearance: none; appearance: none; background: transparent; border: 0; }
 #wisheet #wi-date::-webkit-date-and-time-value { text-align: right; }
 #wisheet .amountwrap { margin-top: 8px; margin-bottom: 8px; }
+
+/* v1.8.11: installment purchases + cashflow view */
+.wimodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 20px; background: var(--fill); margin: 0 0 8px; }
+.wimodes button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 44px; padding: 5px 3px; border-radius: 17px; font-size: 13px; font-weight: 700; color: var(--text2); line-height: 1.15; }
+.wimodes button small { font-size: 11px; font-weight: 500; margin-top: 2px; }
+.wimodes button.on { background: var(--bg2); color: var(--accent); box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.wiasof { padding: 8px 10px; margin-bottom: 6px; border-radius: 20px; background: var(--glass, var(--bg2)); border: .5px solid var(--glass-line, var(--sep)); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); }
+.wiasof-r { display: flex; align-items: center; gap: 8px; }
+.wia-step { flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--fill); color: var(--accent); font-size: 24px; line-height: 1; }
+.wiasof-l { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--text2); }
+#wi-asof, #wi-deposit-date { min-width: 0; border: 0; background: transparent; -webkit-appearance: none; appearance: none; font-size: 16px; color: var(--text); height: 38px; }
+#wi-asof { flex: 1; width: 100%; text-align: right; }
+#wi-asof::-webkit-date-and-time-value, #wi-deposit-date::-webkit-date-and-time-value { text-align: right; }
+#wi-deposit-date { flex: 1; width: 100%; text-align: right; }
+.wiasof-q { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+#wi-asof-label { flex: 1; font-size: 13px; font-weight: 700; padding-left: 4px; white-space: nowrap; }
+.wiasof-q button { padding: 4px 9px; border-radius: 999px; background: var(--fill); font-size: 11.5px; font-weight: 600; color: var(--text2); }
+.wiasof-q button.on { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.wimodedesc { margin: 0 6px 10px; font-size: 11.5px; color: var(--text2); line-height: 1.35; }
+.wiinst-info { display: block; width: 100%; text-align: left; margin-top: 6px; font-size: 12px; color: var(--text2); line-height: 1.4; }
+.wiunalloc { color: var(--orange); }
+.witl { margin-top: 14px; border-radius: 22px; background: var(--glass, var(--bg2)); border: .5px solid var(--glass-line, var(--sep)); box-shadow: var(--shadow); overflow: hidden; -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); }
+.witl summary { cursor: pointer; padding: 12px 16px; font-size: 14px; font-weight: 700; }
+.witl summary span { font-size: 12px; color: var(--text2); font-weight: 500; }
+.witl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 10px 16px; text-align: left; border-top: .5px solid var(--sep); }
+.witl-t, .witl-a { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.witl-t { flex: 1; }
+.witl-a { align-items: flex-end; flex: none; font-variant-numeric: tabular-nums; }
+.witl-row b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.witl-row small { font-size: 12px; color: var(--text2); }
+.witl-row small.neg { color: var(--red); font-weight: 600; }
+.witl-row.later { opacity: .5; }
+.wiinst-toggle { margin-top: 14px; }
+.wihelp { margin: 5px 8px 0; font-size: 12px; color: var(--text2); }
+.wiinst-lines { display: flex; flex-direction: column; gap: 8px; }
+.wiinst { padding: 10px 12px 8px; border-radius: 20px; background: var(--glass-thick, var(--bg2)); border: .5px solid var(--glass-line, var(--sep)); }
+.wiinst-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 8px; }
+.wiinst-h > span { display: inline-flex; gap: 5px; }
+.wiinst-h button { width: 30px; height: 28px; border-radius: 10px; background: var(--fill); color: var(--accent); font-size: 14px; font-weight: 700; }
+.wiinst-h button:disabled { opacity: .3; }
+.wiinst-h .wiinst-del { color: var(--red); }
+.wiinst-f { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; }
+.wiinst-f input { width: 100%; min-width: 0; height: 42px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--fill); font-size: 16px; outline: 0; -webkit-appearance: none; appearance: none; }
+.wiinst-f input::placeholder { font-size: 13px; }
+.wiinst-kind { margin-top: 6px; padding: 3px 2px; font-size: 12px; color: var(--accent); float: right; }
+.wiinst::after { content: ""; display: block; clear: both; }
+.wiinst-add { display: block; width: 100%; margin-top: 8px; padding: 12px; border-radius: 18px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent); font-size: 15px; font-weight: 600; }
+.witally { margin-top: 10px; padding: 10px 14px; border-radius: 18px; background: var(--fill); font-size: 13px; }
+.witally > div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; color: var(--text2); }
+.witally b { color: var(--text); font-variant-numeric: tabular-nums; }
+.witally .witally-r { border-top: .5px solid var(--sep); margin-top: 4px; padding-top: 7px; font-weight: 600; color: var(--text); }
+.witally.ok .witally-r, .witally.ok .witally-r b { color: var(--green); }
+.witally.over { background: color-mix(in srgb, var(--orange) 14%, transparent); }
+.witally.over .witally-r, .witally.over .witally-r b { color: var(--orange); }
+.witally p { margin: 6px 0 0; font-size: 12px; color: var(--text2); }
+#wisheet .wiinst { padding: 8px 10px 6px; }
+#wisheet .wiinst-h { margin-bottom: 5px; }
+#wisheet .wiinst-f input { height: 38px; }
+#wisheet .wiinst-kind { margin-top: 3px; padding: 1px 2px; }
+#wisheet .wiinst-lines { gap: 6px; }
+#wisheet .witally { margin-top: 8px; padding: 8px 12px; }
+#wisheet .witally > div { padding: 2px 0; }
+#wisheet .sheet-title { font-size: 15px; min-width: 0; }
+#wisheet .wiinst-h button.wiinst-kind { width: auto; padding: 0 7px; margin: 0 2px 0 0; float: none; font-size: 11px; font-weight: 600; white-space: nowrap; }
+#wisheet .wiinst-h { gap: 4px; }
+#wisheet .wiinst-h > b { white-space: nowrap; }
+@media (max-width: 370px) { #wisheet .wiinst-h { flex-wrap: wrap; } }
+#wisheet .wiinst-h button.wiinst-kind { padding: 0 5px; }
+#wisheet .wiinst-h > span { flex: none; gap: 4px; }
