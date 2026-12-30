@@ -4,7 +4,7 @@
   const L = window.Logic;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
-  const APP_VERSION = '1.8.11';
+  const APP_VERSION = '1.8.12';
 
   const state = {
     entries: [],
@@ -2153,6 +2153,8 @@
         <div class="wifoot"><span class="wirun${it.on && running < 0 ? ' neg' : ''}">${it.on ? `Left · เหลือ <b>${money(running, { auto: true })}</b>` : 'Not included · ไม่นับรวม'}</span>${moves}
         <button type="button" class="widel" data-widel="${esc(it.id)}" aria-label="Delete ${esc(it.name)}">Delete · ลบ</button></div></div>`;
     }).join('');
+    // v1.8.12 display only. Full total and Remaining owed already subtract the unallocated part of each installment purchase.
+    const unalloc = wiMode() === 'cashflow' ? list.reduce((a, it) => a + (it.on !== false && it.inst ? Math.max(0, it.amount - wiAllocated(it.inst)) : 0), 0) : 0;
     const label = total ? 'Main Money total' : 'bank + cash';
     $('#wi-root').innerHTML = `
       <div class="segmented wi-seg ${total ? 'income' : ''}" aria-label="Starting money"><button type="button" data-wibase="bank" class="${total ? '' : 'on'}">Bank + Cash · มีตอนนี้</button><button type="button" data-wibase="total" class="${total ? 'on' : ''}">Total · รวมรอรับ</button><span class="seg-thumb"></span></div>
@@ -2160,6 +2162,7 @@
       <div class="wisum${left < 0 ? ' neg' : ''}" id="wi-sum" aria-live="polite">
         <div class="ss-l">Money left · เงินคงเหลือ</div>
         <div class="wi-left" id="wi-left">${money(left, { auto: true })}</div>
+        ${unalloc > 0 ? `<div class="wi-unalloc-hint" id="wi-unalloc-hint"><span>If including unallocated amount, the total amount left would be <b id="wi-unalloc-left">${money(left - unalloc, { auto: true })}</b></span><br><span lang="th">หากรวมยอดที่ยังไม่ได้แบ่ง จะเหลือเงิน <b>${money(left - unalloc, { auto: true })}</b></span></div>` : ''}
         <div class="wi-line"><span>${total ? 'Starting total · ยอดรวม' : 'Bank + cash now · มีตอนนี้'}</span><b id="wi-base">${money(base, { auto: true })}</b></div>
         <div class="wi-line"><span>Planned spending · ยอดที่จะซื้อ (${inc})</span><b id="wi-spent">${spent ? '−' : ''}${money(spent, { auto: true })}</b></div>
         ${left < 0 ? `<div class="wiwarn" id="wi-warn">⚠️ Not enough · ไม่พอ ${money(-left, { auto: true })}</div>` : ''}

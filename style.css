@@ -1083,3 +1083,7 @@ body.selecting .mltotal { margin-bottom: 12px; }
 @media (max-width: 370px) { #wisheet .wiinst-h { flex-wrap: wrap; } }
 #wisheet .wiinst-h button.wiinst-kind { padding: 0 5px; }
 #wisheet .wiinst-h > span { flex: none; gap: 4px; }
+
+/* v1.8.12: money left if unallocated installment amounts are also subtracted */
+#view-whatif .wi-unalloc-hint { font-size: 38px; line-height: 1.15; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--red); background: var(--bg2); border-radius: 18px; padding: 10px 12px; margin: 3px 0 10px; overflow-wrap: break-word; }
+#view-whatif .wi-unalloc-hint b { font: inherit; color: var(--red); white-space: nowrap; }
